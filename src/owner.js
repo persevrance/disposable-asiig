@@ -41,6 +41,7 @@ import {
   downloadCsv,
   initial,
   enhanceSelect,
+  foldOnPhone,
 } from "./ui.js";
 
 export const RESOLUTIONS = [1280, 1600, 2048, 2560, 3264, 4096];
@@ -627,6 +628,8 @@ export async function renderPanel(root, status, { reload, home }) {
     };
 
   // --- pengaturan ---
+  foldOnPhone(view.querySelector(".collage-theme"));
+  foldOnPhone(view.querySelector(".funnel-card"));
   const invitesBox = form.elements.invites;
   form.elements.invite_only.onchange = (e) => {
     invitesBox.hidden = !e.target.checked;

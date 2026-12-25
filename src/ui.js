@@ -14,6 +14,26 @@ export function el(html) {
   return t.content.firstElementChild;
 }
 
+// HP: lipat bagian yang jarang dipakai supaya hal utama terlihat lebih dulu. Judulnya
+// (h2/h3/legend) menjadi tombol buka/tutup; `hint` = ringkasan isi saat tertutup.
+// Di layar lebar tidak terjadi apa-apa (CSS .m-fold hanya berlaku sampai 720px).
+export const isPhone = () => window.matchMedia?.("(max-width: 720px)").matches;
+export function foldOnPhone(section, hint = "") {
+  if (!section || !isPhone() || section.classList.contains("m-fold")) return;
+  let head = [...section.children].find((c) => c.matches("h2, h3, legend, .sec-head, .fc-title"));
+  if (!head) return;
+  if (head.matches(".sec-head")) head = head.querySelector("h2, h3") || head;
+  const btn = el(`<button type="button" class="m-fold-btn" aria-expanded="false"><span class="mf-title"></span>${hint ? `<small>${esc(hint)}</small>` : ""}<i aria-hidden="true"></i></button>`);
+  btn.querySelector(".mf-title").append(...head.childNodes);
+  head.append(btn);
+  section.classList.add("m-fold");
+  const set = (open) => { section.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); };
+  btn.onclick = () => set(!section.classList.contains("open"));
+  // Isian salah di bagian terlipat: buka supaya pesan browser bisa tampil
+  section.addEventListener("invalid", () => set(true), true);
+  section.openFold = () => set(true);
+}
+
 let toastTimer;
 export function toast(msg, ms = 3500) {
   let t = document.getElementById("toast");

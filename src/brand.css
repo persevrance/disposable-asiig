@@ -756,9 +756,13 @@ html.dark .tile img { background: #1a2233; }
   .mode-radios { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .queue-table thead { display: none; }
   .queue-table, .queue-table tbody, .queue-table tr, .queue-table td { display: block; }
-  .queue-table tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }
-  .queue-table td { border: 0; padding: .1rem 0; text-align: left; }
-  .queue-table td.row { display: flex; justify-content: flex-start; padding-top: .4rem; }
+  /* Nama, tanggal, ukuran di kiri; status dan tombol di kanan. Perkiraan storage disembunyikan */
+  .queue-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .75rem; align-items: center; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+  .queue-table td { border: 0; padding: 0; text-align: left; grid-column: 1; min-width: 0; }
+  .queue-table td:nth-child(4):not(:last-child) { display: none; }
+  .queue-table td:nth-child(5) { grid-column: 2; grid-row: 1; text-align: right; }
+  .queue-table td.row { display: flex; justify-content: flex-end; grid-column: 2; grid-row: 2 / span 2; margin: 0; }
+  .queue-table td[colspan] { grid-column: 1 / -1; }
 }
 
 /* Wizard saat dibatasi, layar pembuatan ditutup */
@@ -852,7 +856,7 @@ html.dark .tile img { background: #1a2233; }
 .finance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .finance .card { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 .finance fieldset { min-width: 0; }
-.finance .order-table { min-width: 720px; }
+@media (min-width: 721px) { .finance .order-table { min-width: 720px; } }
 .finance h3 { margin: 0; }
 .mid-health { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; font-size: .88rem; }
 .mid-health small { color: var(--muted); }

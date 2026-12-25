@@ -827,6 +827,62 @@ input::-webkit-date-and-time-value { text-align: left; }
 .storage-head span:last-child { margin-left: auto; color: var(--muted); font-size: .85rem; }
 .storage-row:not(.active) .meter span { opacity: .55; }
 
+/* ===================== HP: hierarki, bagian jarang dipakai dilipat ===================== */
+.m-more, .m-more-inline { display: none; }
+@media (max-width: 720px) {
+  .m-hide { display: none !important; }
+  .m-more-inline { display: inline; }
+  .m-fold:not(.open) > :not(h2, h3, legend, .sec-head, .fc-title) { display: none !important; }
+  .m-fold:not(.open) > .sec-head > :not(h2, h3) { display: none !important; }
+  .m-fold > .sec-head > :is(h2, h3) { flex: 1 1 100%; }
+  .card.m-fold > :is(h2, h3) { margin: 0; }
+  .card.m-fold.open > :is(h2, h3) { margin-bottom: .75rem; }
+  fieldset.m-fold { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset.m-fold.open { padding-bottom: .75rem; }
+  fieldset.m-fold > legend { float: left; width: 100%; padding: 0; font-size: .95rem; color: var(--text); }
+  fieldset.m-fold > legend + * { clear: both; }
+  .fc-title .m-fold-btn { min-height: 28px; }
+  .m-fold-btn {
+    display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 44px; padding: 0; border: 0; background: none;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .m-fold-btn .mf-title { flex: 1; min-width: 0; }
+  .m-fold-btn small { color: var(--muted); font: 600 .8rem/1.3 "Plus Jakarta Sans", system-ui, sans-serif; text-align: right; }
+  .m-fold-btn i { flex: none; width: 9px; height: 9px; margin: -4px 4px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+  .m-fold.open > :is(h2, h3, legend, .fc-title) i, .m-fold.open > .sec-head i { transform: rotate(-135deg); margin-top: 4px; }
+
+  .card.m-fold:not(.open) { padding-top: .35rem; padding-bottom: .35rem; }
+  /* Saringan satu baris yang bisa digeser */
+  .admin .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  .admin .chips::-webkit-scrollbar { display: none; }
+  .admin .chip { flex: none; }
+
+  /* Angka ringkas: dua kolom */
+  .admin .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .admin .stat { padding: .8rem .9rem; }
+  .admin .stat b { font-size: 1.35rem; overflow-wrap: anywhere; }
+  .admin .stat.lead { grid-column: 1 / -1; }
+  .admin .stat.lead b { font-size: 1.75rem; }
+
+  /* Pesanan: acara, nominal, status dulu; rinciannya lewat tombol Rincian */
+  .finance > .orders-card { order: -1; }
+  .finance > .stats { order: -2; margin: 0; }
+  .finance .order-table { min-width: 0; }
+  .order-table thead { display: none; }
+  .order-table, .order-table tbody { display: block; }
+  .order-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+  .order-table td { display: block; border: 0; padding: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+  .order-table td.o-event { order: 1; }
+  .order-table td.o-amount { order: 2; text-align: right; }
+  .order-table td.o-status { order: 3; }
+  .order-table td.m-more { display: block; order: 4; text-align: right; }
+  .order-table td.o-extra { display: none; order: 5; grid-column: 1 / -1; font-size: .85rem; }
+  .order-table tr.open td.o-extra { display: block; }
+  .order-table td.o-extra:first-child :is(br, small) { display: none; } /* tanggal sudah tampil di status */
+  .order-table td.o-extra::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 700; }
+  .order-table tr:not(.open) td.o-amount br, .order-table tr:not(.open) td.o-amount small { display: none; }
+}
+
 /* ===================== HP: tabel menjadi kartu bertumpuk ===================== */
 @media (max-width: 640px) {
   table.stack { min-width: 0; }

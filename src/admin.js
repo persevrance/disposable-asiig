@@ -15,7 +15,7 @@ import { quote, rp, payFee } from "./price.js";
 // Metode yang punya tarif Midtrans sendiri (app_settings.pay_fees)
 const FEE_METHODS = [["qris", "QRIS"], ["gopay", "GoPay"], ["shopeepay", "ShopeePay"], ["va", "Virtual account"]];
 import {
-  el, esc, toast, fmtDate, fmtBytes, confirmDialog, typeToConfirm, actionSheet, modal, copyText, ICON,
+  el, esc, toast, fmtDate, fmtBytes, confirmDialog, foldOnPhone, typeToConfirm, actionSheet, modal, copyText, ICON,
   fmtRange, fromLocalInput, toLocalInput, downloadCsv, brandLockup, initial,
 } from "./ui.js";
 
@@ -71,6 +71,9 @@ export async function renderAdmin(app, tab, { setView, me }) {
       </main>
     </div>`);
   setView(view);
+  // HP: menu bisa digeser; pastikan tab yang sedang dibuka terlihat
+  const nav = view.querySelector(".admin-nav"), on = nav.querySelector(".on");
+  if (on) nav.scrollLeft += on.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - on.offsetWidth) / 2;
   const body = view.querySelector(".admin-body");
   // Menu akun: kembali ke beranda, tema tampilan, keluar
   view.querySelector('[data-act="account"]').onclick = () => {
@@ -108,8 +111,8 @@ export async function renderAdmin(app, tab, { setView, me }) {
 }
 
 // ---------- Pembantu tampilan ----------
-const stat = (label, value, sub) => `
-  <div class="stat"><b>${Number(value).toLocaleString("id-ID")}</b><span>${esc(label)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
+const stat = (label, value, sub, cls = "") => `
+  <div class="stat ${cls}"><b>${Number(value).toLocaleString("id-ID")}</b><span>${esc(label)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const funnelRow = (label, n, of, cls = "") => `
@@ -299,8 +302,8 @@ async function ringkasan(body) {
         ${stat("Pengguna", o.users, o.banned ? `${o.banned} diblokir` : "")}
         ${stat("Acara", o.events, `${o.events_open} terbuka`)}
         ${stat("Foto", o.photos, o.pending ? `${o.pending} belum terunggah` : "")}
-        ${stat("Unduhan", o.downloads, "")}
-        ${stat("Pembuat acara", o.creators, `${o.superadmins} superadmin`)}
+        ${stat("Unduhan", o.downloads, "", "m-hide")}
+        ${stat("Pembuat acara", o.creators, `${o.superadmins} superadmin`, "m-hide")}
         ${stat("Gagal kamera", o.camera_errors_24h, "24 jam terakhir")}
       </div>
 
@@ -318,7 +321,7 @@ async function ringkasan(body) {
       </div>` : ""}
 
       ${o.members_total !== undefined ? `
-      <div class="card">
+      <div class="card journey-card">
         <h3>Perjalanan peserta, semua acara</h3>
         <div class="funnel">
           ${funnelRow("Masuk", o.members_total, Math.max(o.members_total, 1))}
@@ -328,7 +331,7 @@ async function ringkasan(body) {
         </div>
       </div>` : ""}
 
-      <div class="card">
+      <div class="card storage-card">
         <h3>Storage</h3>
         ${meter(sb)}
         <p class="hint">Foto ${fmtBytes(o.photo_bytes)}, sampul ${fmtBytes(o.cover_bytes)}${Number(o.voice_bytes) ? `, rekaman suara ${fmtBytes(o.voice_bytes)}` : ""}</p>
@@ -363,6 +366,10 @@ async function ringkasan(body) {
     }, ERR_PAGE));
   };
   if (errors.length) showErrors(0);
+  foldOnPhone(view.querySelector(".trends-card"));
+  foldOnPhone(view.querySelector(".journey-card"), `${o.members_total} masuk`);
+  foldOnPhone(view.querySelector(".storage-card"), left !== null ? `sisa ±${left.toLocaleString("id-ID")} foto` : "");
+  foldOnPhone(view.querySelector(".errors-card"), errors.length ? `${errors.length} laporan` : "tidak ada");
   const grid = view.querySelector(".trend-grid");
   if (grid) {
     grid.append(
@@ -372,8 +379,11 @@ async function ringkasan(body) {
       trendChart("Storage bertambah per hari", trends, "bytes", (v) => fmtBytes(v)),
     );
   }
-  view.querySelector('[data-act="to-errors"]')?.addEventListener("click", () =>
-    view.querySelector(".errors-card").scrollIntoView({ block: "start" }));
+  view.querySelector('[data-act="to-errors"]')?.addEventListener("click", () => {
+    const card = view.querySelector(".errors-card");
+    card.openFold?.();
+    card.scrollIntoView({ block: "start" });
+  });
   const purge = view.querySelector('[data-act="purge"]');
   if (purge) purge.onclick = async () => {
     const ok = await typeToConfirm({
@@ -680,6 +690,9 @@ async function pembuatan(body) {
     </div>`);
   body.replaceChildren(view);
   const f = (n) => view.querySelector(`[name="${n}"]`);
+  const worst = Math.max(0, ...c.meters.map((m) => Number(m.pct) || 0));
+  foldOnPhone(view.querySelector('[aria-labelledby="h-cap"]'), `tertinggi ${worst.toFixed(0)}%`);
+  foldOnPhone(view.querySelector('[aria-labelledby="h-auto"]'));
 
   function showMode() {
     const m = CREATION_MODES[st.mode];
@@ -823,8 +836,8 @@ async function keuangan(body) {
   const view = el(`
     <div class="finance">
       <div class="stats">
-        ${stat("Pendapatan hari ini", 0)}${stat("Pendapatan 30 hari", 0)}${stat("Total pendapatan", 0)}
-        ${stat("Pesanan menunggu", S.pending)}${stat("Acara draf", S.drafts, "belum dibayar")}
+        ${stat("Pendapatan hari ini", 0)}${stat("Pendapatan 30 hari", 0)}${stat("Total pendapatan", 0, "", "lead")}
+        ${stat("Pesanan menunggu", S.pending, "", S.pending ? "" : "m-hide")}${stat("Acara draf", S.drafts, "belum dibayar", S.drafts ? "" : "m-hide")}
       </div>
 
       <section class="card" aria-labelledby="h-mid">
@@ -975,12 +988,12 @@ async function keuangan(body) {
         </details>
       </section>
 
-      <section class="card" aria-labelledby="h-orders">
+      <section class="card orders-card" aria-labelledby="h-orders">
         <div class="sec-head"><h3 id="h-orders">Pesanan</h3><button type="button" class="btn small" data-act="csv">${ICON.download} CSV</button></div>
         <div class="toolbar"><input type="search" placeholder="Cari no. pesanan, acara, atau email" aria-label="Cari pesanan" /></div>
         <div class="order-filter"></div>
         <div class="table-scroll"><table class="order-table">
-          <thead><tr><th>Pesanan</th><th>Acara</th><th class="num">Tamu × roll</th><th class="num">Nominal</th><th>Metode</th><th>Status</th></tr></thead>
+          <thead><tr><th>Pesanan</th><th>Acara</th><th class="num">Tamu × roll</th><th class="num">Nominal</th><th>Metode</th><th>Status</th><th class="m-more"></th></tr></thead>
           <tbody></tbody>
         </table></div>
         <div class="order-pager"></div>
@@ -1182,16 +1195,30 @@ async function keuangan(body) {
     tbody.innerHTML = r.rows.length ? r.rows.map((o) => {
       const [label, tone] = ORDER_STATUS[o.status] || [o.status, ""];
       return `<tr>
-        <td><code>${esc(o.id)}</code><br><small class="hint">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
-        <td>${o.event_id ? `<a href="#/e/${o.event_id}/panel">${esc(o.event_name)}</a>` : esc(o.event_name)}<br><small class="hint">${esc(o.user_name || "")} ${esc(o.user_email || "")}</small></td>
-        <td class="num">${o.kind === "upgrade" ? "+ " : ""}${o.unlimited ? "Unlimited" : `${o.guests} × ${o.shots}`}${o.keep_fee ? `<br><small class="hint">simpan ${o.keep_days} hari +${rp(o.keep_fee)}</small>` : ""}${o.extra_day_fee ? `<br><small class="hint">hari tambahan +${rp(o.extra_day_fee)}</small>` : ""}</td>
-        <td class="num"><b>${rp(o.amount)}</b>${o.pay_fee ? `<br><small class="hint">biaya layanan ${rp(o.pay_fee)}</small>` : ""}${o.promo_code ? `<br><small class="hint">${esc(o.promo_code)} −${rp(o.promo_discount)}</small>` : ""}${o.credit ? `<br><small class="hint">selisih dari ${rp(o.list_price)}</small>` : ""}</td>
-        <td>${esc(o.payment_type || "–")}</td>
-        <td><span class="tag ${tone}">${label}</span></td>
+        <td class="o-extra" data-label="No. pesanan"><code>${esc(o.id)}</code><br><small class="hint">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
+        <td class="o-event">${o.event_id ? `<a href="#/e/${o.event_id}/panel">${esc(o.event_name)}</a>` : esc(o.event_name)}<br><small class="hint">${esc(o.user_name || "")} ${esc(o.user_email || "")}</small></td>
+        <td class="num o-extra" data-label="Tamu × roll">${o.kind === "upgrade" ? "+ " : ""}${o.unlimited ? "Unlimited" : `${o.guests} × ${o.shots}`}${o.keep_fee ? `<br><small class="hint">simpan ${o.keep_days} hari +${rp(o.keep_fee)}</small>` : ""}${o.extra_day_fee ? `<br><small class="hint">hari tambahan +${rp(o.extra_day_fee)}</small>` : ""}</td>
+        <td class="num o-amount"><b>${rp(o.amount)}</b>${o.pay_fee ? `<br><small class="hint">biaya layanan ${rp(o.pay_fee)}</small>` : ""}${o.promo_code ? `<br><small class="hint">${esc(o.promo_code)} −${rp(o.promo_discount)}</small>` : ""}${o.credit ? `<br><small class="hint">selisih dari ${rp(o.list_price)}</small>` : ""}</td>
+        <td class="o-extra" data-label="Metode">${esc(o.payment_type || "–")}</td>
+        <td class="o-status"><span class="tag ${tone}">${label}</span> <small class="hint m-more-inline">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
+        <td class="m-more"><button type="button" class="linklike" data-more-order aria-expanded="false">Rincian</button></td>
       </tr>`;
     }).join("") : `<tr><td colspan="6" class="hint">Belum ada pesanan.</td></tr>`;
+    tbody.querySelectorAll("[data-more-order]").forEach((b) => (b.onclick = () => {
+      const open = b.closest("tr").classList.toggle("open");
+      b.setAttribute("aria-expanded", String(open));
+      b.textContent = open ? "Tutup" : "Rincian";
+    }));
     view.querySelector(".order-pager").replaceChildren(pagerEl(Number(r.total), st.offset, (o) => { st.offset = o; loadOrders(); }));
   }
+  // HP: pendapatan dan pesanan dulu; pengaturan pembayaran dan harga dilipat
+  const onChans = PAY_CHANNELS.filter((c) => chans.has(c.id)).length;
+  foldOnPhone(view.querySelector('[aria-labelledby="h-mid"]'), `${cfg.payments_enabled ? "Aktif" : "Mati"} · ${cfg.midtrans_production ? "produksi" : "sandbox"}`);
+  foldOnPhone(view.querySelector('[aria-labelledby="h-chan"]'), `${onChans} hidup`);
+  foldOnPhone(view.querySelector('[aria-labelledby="h-price"]'));
+  view.querySelectorAll('[aria-labelledby="h-price"] > fieldset').forEach((s) => foldOnPhone(s));
+  foldOnPhone(view.querySelector('[aria-labelledby="h-sim"]'));
+  foldOnPhone(view.querySelector('[aria-labelledby="h-promo"]'), `${promos.length} kode`);
   view.querySelector(".order-filter").append(chips([["all", "Semua"], ["paid", "Lunas"], ["pending", "Menunggu"], ["expired", "Kedaluwarsa"], ["failed", "Gagal"], ["refunded", "Dikembalikan"]],
     "all", (v) => { st.status = v; st.offset = 0; loadOrders().catch((e) => toast(friendly(e))); }, "Saring pesanan"));
   let qTimer = 0;
@@ -1314,10 +1341,10 @@ async function acara(body, me, role) {
                 ${e.pay_status === "draft" ? `<br><span class="tag bad">Belum dibayar</span>` : ""}
                 ${e.purge_at && new Date(e.purge_at) <= new Date() ? `<br><span class="tag bad">lewat tanggal hapus</span>` : ""}</td>
               <td class="num" data-label="Peserta">${e.members}/${e.max_members}</td>
-              <td class="num" data-label="Film habis">${e.rolls_done}</td>
+              <td class="num m-hide" data-label="Film habis">${e.rolls_done}</td>
               <td class="num" data-label="Foto">${e.photos}${e.pending ? ` <small>(${e.pending} tertahan)</small>` : ""}</td>
               <td class="num" data-label="Ukuran">${fmtBytes(e.bytes)}</td>
-              <td data-label="Aktivitas"><small>${esc(fmtDate(e.last_photo_at) || "-")}</small></td>
+              <td class="m-hide" data-label="Aktivitas"><small>${esc(fmtDate(e.last_photo_at) || "-")}</small></td>
               <td class="actions"><button class="btn small ghost icon-btn" data-more="${e.event_id}" aria-label="Aksi untuk ${esc(e.name)}">⋯</button></td>
             </tr>`).join("")}
           </tbody>
@@ -1618,9 +1645,9 @@ async function pengguna(body, me) {
           <tbody>${rows.map((u) => `
             <tr class="${u.banned ? "blocked" : ""}">
               <td><b>${esc(u.name)}</b> ${roleTag(u.role)} ${u.banned ? `<span class="tag bad">diblokir</span>` : ""}
-                <br><small>${esc(u.email)}</small>${u.role === "creator" ? `<br><small>${limitText(u)}</small>` : ""}</td>
+                <br><small>${esc(u.email)}</small>${u.role === "creator" ? `<span class="m-hide"><br><small>${limitText(u)}</small></span>` : ""}</td>
               <td data-label="Aktivitas"><small>${u.events_owned} acara dibuat · ${u.events_joined} diikuti · ${u.photos} foto</small></td>
-              <td data-label="Login terakhir"><small>${esc(fmtDate(u.last_sign_in_at) || "-")}</small></td>
+              <td class="m-hide" data-label="Login terakhir"><small>${esc(fmtDate(u.last_sign_in_at) || "-")}</small></td>
               <td class="actions">${u.user_id === me.id ? `<small>Anda</small>` :
                 `<button class="btn small ghost icon-btn" data-user="${u.user_id}" aria-label="Aksi untuk ${esc(u.name)}">⋯</button>`}</td>
             </tr>`).join("")}
@@ -1655,6 +1682,7 @@ async function pengguna(body, me) {
     timer = setTimeout(() => { st.q = e.target.value.trim(); st.offset = 0; load(); }, 300);
   };
   const form = view.querySelector("form");
+  foldOnPhone(form);
   const syncLimit = () => { form.querySelector(".limit-field").hidden = form.elements.role.value !== "creator"; };
   form.elements.role.onchange = syncLimit;
   syncLimit();
@@ -1818,6 +1846,7 @@ async function pengaturan(body) {
     </form>`);
   body.replaceChildren(view);
   const f = view.elements;
+  view.querySelectorAll(":scope > fieldset").forEach((s) => foldOnPhone(s));
   f.jpeg_quality.oninput = () => { view.querySelector(".qv").textContent = f.jpeg_quality.value; };
   const optNum = (v) => (v.trim() === "" ? null : Number(v));
   const read = () => ({
