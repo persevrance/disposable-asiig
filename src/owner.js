@@ -246,6 +246,12 @@ export async function renderPanel(root, status, { reload, home }) {
           <label class="check"><input type="checkbox" name="allow_film_choice" ${status.allow_film_choice ? "checked" : ""}/> Tamu boleh memilih efek film sendiri</label>
           <label class="check"><input type="checkbox" name="hide_names" ${status.hide_names ? "checked" : ""}/> Sembunyikan nama pengunggah</label>
           <label>Ditampilkan sebagai penyelenggara <input name="host_name" maxlength="60" placeholder="Contoh: Panitia Wisuda" value="${esc(status.host_name || "")}" /></label>
+          ${
+            status.is_admin && status.creator_email
+              ? `<label>Email pembuat acara <input name="creator_email" type="email" inputmode="email" autocomplete="off" required value="${esc(status.creator_email)}" /></label>
+          <p class="hint">${status.creator_pending ? "Menunggu orang ini login pertama kali; setelah itu acara otomatis menjadi miliknya." : "Ganti untuk menyerahkan acara ini ke orang lain. Ia langsung menjadi pembuat acara dan bisa mengelola acara ini."}</p>`
+              : ""
+          }
           <label>Tautan khusus
             <span class="slug-field"><span>${esc(location.host)}/</span><input name="slug" maxlength="40" autocomplete="off" spellcheck="false" placeholder="wisuda2026" value="${esc(status.slug || "")}" /></span></label>
           <p class="hint">Huruf kecil, angka, dan tanda hubung (3–40). Kode ${esc(status.join_code || "")} tetap berlaku.</p>
@@ -670,6 +676,9 @@ export async function renderPanel(root, status, { reload, home }) {
         : null;
       patch.mirror_preview = triValue(f.mirror_preview.value);
       patch.mirror_photo = triValue(f.mirror_photo.value);
+      const creator = f.creator_email?.value.trim().toLowerCase();
+      if (creator && creator !== status.creator_email)
+        patch.creator_email = creator;
     }
     try {
       await rpc("set_event", { p_event: status.event_id, p_patch: patch });
@@ -780,7 +789,8 @@ export async function renderPanel(root, status, { reload, home }) {
 
   async function loadMembers() {
     try {
-      members = await rpc("list_members", { p_event: status.event_id });
+      // Superadmin tetap bisa mengakses acara, tetapi bukan peserta: tidak ditampilkan
+      members = (await rpc("list_members", { p_event: status.event_id })).filter((m) => !m.is_superadmin);
       renderMembers();
     } catch (e) {
       listBox.textContent = friendly(e);

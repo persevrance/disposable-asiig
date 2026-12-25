@@ -226,9 +226,16 @@ alter table events
   -- keep_basis = biaya masa simpan yang sudah dibayar (dasar selisih saat diperpanjang).
   add column if not exists keep_days int not null default 30 check (keep_days between 1 and 3650),
   add column if not exists keep_basis int not null default 0 check (keep_basis >= 0),
-  -- Email yang otomatis menjadi pembuat acara (user_roles) begitu pesanan acara ini lunas
+  -- Email pembuat acara: pemilik acara, atau yang ditunjuk superadmin. Mendapat peran saat lunas
   add column if not exists creator_email text
-    check (creator_email is null or creator_email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$');
+    check (creator_email is null or creator_email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+  -- true = superadmin menunjuk creator_email sebagai pembuat acara ini, tetapi akunnya belum
+  -- pernah login; acara diserahkan otomatis saat akun itu terverifikasi (claim_assigned_events)
+  add column if not exists creator_pending boolean not null default false;
+-- creator_email yang dulu diisi sendiri oleh pembeli tidak berlaku: kembali ke email pemilik
+update events e set creator_email = lower(u.email) from auth.users u
+ where u.id = e.owner_id and not e.creator_pending
+   and e.creator_email is not null and e.creator_email <> lower(u.email);
 create unique index if not exists events_slug on events (slug) where slug is not null;
 
 
@@ -371,6 +378,13 @@ language sql stable security definer set search_path = public as $$
                   where email = my_verified_email() and role = 'superadmin');
 $$;
 
+-- Akun superadmin: tidak dihitung sebagai peserta di acara mana pun (kuota maupun statistik).
+create or replace function superadmin_ids() returns setof uuid
+language sql stable security definer set search_path = public as $$
+  select u.id from auth.users u join user_roles r on r.email = lower(u.email)
+   where r.role = 'superadmin' and u.email_confirmed_at is not null;
+$$;
+
 create or replace function my_role() returns text
 language sql stable security definer set search_path = public as $$
   select role from user_roles where email = my_verified_email();
@@ -449,7 +463,9 @@ begin
     end if;
 
     perform 1 from events where id = v_ev.id for update;
-    if not v_ev.unlimited and (select count(*) from event_members where event_id = v_ev.id) >= v_ev.max_members then
+    if not v_ev.unlimited and not is_superadmin()
+       and (select count(*) from event_members m
+             where m.event_id = v_ev.id and m.user_id not in (select superadmin_ids())) >= v_ev.max_members then
       raise exception 'ACARA_PENUH';
     end if;
   end if;
@@ -657,7 +673,7 @@ returns table (event_id uuid, name text, join_code text, max_shots int, max_memb
                pay_status text, price_basis int, event_type text, host_name text, slug text,
                album_private boolean, date_stamp boolean, allow_gallery boolean, allow_front boolean,
                lock_until_start boolean, unlimited boolean, keep_days int, keep_basis int,
-               show_instantly boolean)
+               show_instantly boolean, creator_email text, creator_pending boolean)
 language sql stable security definer set search_path = public as $$
   select e.id, e.name,
          case when can_manage(e.id) then e.join_code end,
@@ -677,7 +693,12 @@ language sql stable security definer set search_path = public as $$
          e.starts_at, e.ends_at, e.collage_theme, e.needs_review,
          e.pay_status, e.price_basis, e.event_type, e.host_name, e.slug,
          e.album_private, e.date_stamp, e.allow_gallery, e.allow_front, e.lock_until_start,
-         e.unlimited, e.keep_days, e.keep_basis, e.show_instantly
+         e.unlimited, e.keep_days, e.keep_basis, e.show_instantly,
+         -- Pembuat acara untuk Panel superadmin: yang ditunjuk (menunggu login) atau pemilik sekarang
+         case when is_superadmin() then
+           case when e.creator_pending then e.creator_email
+                else (select lower(u.email) from auth.users u where u.id = e.owner_id) end end,
+         is_superadmin() and e.creator_pending
     from events e
     cross join app_settings s
     left join event_members m on m.event_id = e.id and m.user_id = auth.uid()
@@ -923,6 +944,52 @@ language sql stable security definer set search_path = public as $$
     from user_roles r where r.email = my_verified_email();
 $$;
 
+-- Superadmin menunjuk pembuat acara: beri peran creator bila belum punya peran, lalu serahkan
+-- acaranya. Akun yang belum pernah login (atau emailnya belum terverifikasi) ditandai menunggu.
+create or replace function assign_event_creator(p_event uuid, p_email text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := lower(trim(p_email)); v_user uuid;
+begin
+  perform assert_superadmin();
+  insert into user_roles (email, role, added_by, event_limit, storage_limit_mb)
+  select v_email, 'creator', auth.uid(), s.creator_event_limit, s.creator_storage_mb from app_settings s
+  on conflict (email) do nothing;
+  if found then
+    perform log_audit('ubah_peran', v_email, jsonb_build_object('role', 'creator', 'via', 'acara'));
+  end if;
+  select u.id into v_user from auth.users u join profiles pr on pr.id = u.id
+   where lower(u.email) = v_email and u.email_confirmed_at is not null
+   order by u.id limit 1;
+  update events set creator_email = v_email, creator_pending = (v_user is null),
+                    owner_id = coalesce(v_user, owner_id)
+   where id = p_event;
+  if v_user is not null then
+    insert into event_members (event_id, user_id) values (p_event, v_user) on conflict do nothing;
+  end if;
+end $$;
+
+-- Akun baru / email baru terverifikasi: terima acara yang sudah ditunjuk superadmin untuknya.
+-- Galat di sini tidak boleh menggagalkan login.
+create or replace function claim_assigned_events() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.email_confirmed_at is null then return null; end if;
+  with got as (
+    update events set owner_id = new.id, creator_pending = false
+     where creator_pending and creator_email = lower(new.email)
+    returning id)
+  insert into event_members (event_id, user_id) select id, new.id from got on conflict do nothing;
+  return null;
+exception when others then
+  raise warning 'claim_assigned_events: %', sqlerrm;
+  return null;
+end $$;
+-- Nama berurut setelah on_auth_user_created, karena profil harus sudah ada
+drop trigger if exists on_auth_user_ready_claim_events on auth.users;
+create trigger on_auth_user_ready_claim_events
+  after insert or update of email, email_confirmed_at on auth.users
+  for each row execute function claim_assigned_events();
+
 -- Ubah acara dengan patch JSON: hanya kunci yang dikirim yang diubah.
 -- mirror_preview, mirror_photo, photo_max_side hanya untuk superadmin.
 drop function if exists set_event(uuid, text, boolean, timestamptz, timestamptz, int, boolean);
@@ -1019,6 +1086,9 @@ begin
   end if;
 
   if p_patch ? 'event_type' then e.event_type := nullif(p_patch->>'event_type', ''); end if;
+  -- Hanya superadmin yang menunjuk pembuat acara; dari pengguna lain diabaikan (bukan galat,
+  -- supaya aplikasi versi lama yang masih mengirimnya tetap bisa menyimpan)
+  if not v_admin then p_patch := p_patch - 'creator_email'; end if;
   if p_patch ? 'creator_email' then
     e.creator_email := nullif(lower(trim(coalesce(p_patch->>'creator_email', ''))), '');
     if e.creator_email is not null and e.creator_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then
@@ -1103,6 +1173,13 @@ begin
                     creator_email = e.creator_email, lock_until_start = e.lock_until_start,
                     unlimited = e.unlimited, keep_days = e.keep_days, show_instantly = e.show_instantly
    where id = p_event;
+  if p_patch ? 'creator_email' then
+    if e.creator_email is not null then
+      perform assign_event_creator(p_event, e.creator_email);
+    else
+      update events set creator_pending = false where id = p_event;
+    end if;
+  end if;
   perform log_audit('ubah_acara', p_event::text, p_patch);
 end $$;
 
@@ -1192,6 +1269,26 @@ begin
   perform log_audit('hapus_acara', p_event::text, jsonb_build_object('name', v_name));
 end $$;
 
+-- Daftar peserta satu acara. Superadmin ditandai is_superadmin; Panel tidak menampilkannya.
+drop function if exists list_members(uuid);
+create function list_members(p_event uuid)
+returns table (user_id uuid, name text, email text, shots_used int, pending int,
+               blocked boolean, joined_at timestamptz, is_superadmin boolean)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform assert_owner(p_event);
+  return query
+    select m.user_id, pr.name, u.email::text, m.shots_used,
+           (select count(*)::int from photos p where p.event_id = p_event
+              and p.user_id = m.user_id and p.status = 'pending'),
+           m.blocked, m.joined_at, m.user_id in (select superadmin_ids())
+      from event_members m
+      join profiles pr on pr.id = m.user_id
+      join auth.users u on u.id = m.user_id
+     where m.event_id = p_event
+     order by m.joined_at;
+end $$;
+
 -- ---------- Dashboard superadmin ------------------------------------
 
 create or replace function admin_overview() returns jsonb
@@ -1206,11 +1303,12 @@ begin
     'events',        (select count(*) from events),
     'events_open',   (select count(*) from events e where open_now(e)),
     'reports_open',  (select count(distinct photo_id) from photo_reports where resolved_at is null),
-    'members_total',     (select count(*) from event_members),
-    'shooters_total',    (select count(*) from event_members where shots_used > 0),
+    'members_total',     (select count(*) from event_members m where m.user_id not in (select superadmin_ids())),
+    'shooters_total',    (select count(*) from event_members m where m.shots_used > 0 and m.user_id not in (select superadmin_ids())),
     'rolls_total',       (select count(*) from event_members m join events e on e.id = m.event_id
-                           where m.shots_used >= e.max_shots),
-    'downloaders_total', (select count(*) from (select distinct event_id, user_id from downloads) d),
+                           where m.shots_used >= e.max_shots and m.user_id not in (select superadmin_ids())),
+    'downloaders_total', (select count(*) from (select distinct m.event_id, m.user_id from downloads m
+                                                where m.user_id not in (select superadmin_ids())) d),
     'photos',        (select count(*) from photos where status = 'ready'),
     'pending',       (select count(*) from photos where status = 'pending'),
     'downloads',     (select count(*) from downloads),
@@ -1419,10 +1517,11 @@ begin
              e.max_members as b_max_members, e.film as b_film, e.hide_names as b_hide,
              e.created_at as b_created, e.purge_at as b_purge,
              coalesce(sz.b, 0)::bigint as b_bytes,
-             (select count(*)::int from event_members m where m.event_id = e.id) as b_members,
-             (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used > 0) as b_shooters,
-             (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots) as b_rolls,
-             (select count(distinct d.user_id)::int from downloads d where d.event_id = e.id) as b_dl,
+             (select count(*)::int from event_members m where m.event_id = e.id and m.user_id not in (select superadmin_ids())) as b_members,
+             (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used > 0 and m.user_id not in (select superadmin_ids())) as b_shooters,
+             (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots and m.user_id not in (select superadmin_ids())) as b_rolls,
+             (select count(distinct d.user_id)::int from downloads d where d.event_id = e.id
+                 and d.user_id not in (select superadmin_ids())) as b_dl,
              (select count(*)::int from photos p where p.event_id = e.id and p.status = 'ready') as b_photos,
              (select count(*)::int from photos p where p.event_id = e.id and p.status = 'pending') as b_pending,
              (select max(p.taken_at) from photos p where p.event_id = e.id and p.status = 'ready') as b_last
@@ -1593,13 +1692,14 @@ language plpgsql stable security definer set search_path = public as $$
 begin
   perform assert_owner(p_event);
   return (select jsonb_build_object(
-      'members',      (select count(*) from event_members m where m.event_id = e.id),
+      'members',      (select count(*) from event_members m where m.event_id = e.id and m.user_id not in (select superadmin_ids())),
       'max_members',  e.max_members,
-      'shooters',     (select count(*) from event_members m where m.event_id = e.id and m.shots_used > 0),
-      'rolls_done',   (select count(*) from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots),
+      'shooters',     (select count(*) from event_members m where m.event_id = e.id and m.shots_used > 0 and m.user_id not in (select superadmin_ids())),
+      'rolls_done',   (select count(*) from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots and m.user_id not in (select superadmin_ids())),
       'photos',       (select count(*) from photos p where p.event_id = e.id and p.status = 'ready'),
       'pending',      (select count(*) from photos p where p.event_id = e.id and p.status = 'pending'),
-      'downloaders',  (select count(distinct d.user_id) from downloads d where d.event_id = e.id),
+      'downloaders',  (select count(distinct d.user_id) from downloads d where d.event_id = e.id
+                         and d.user_id not in (select superadmin_ids())),
       'last_photo_at', (select max(p.taken_at) from photos p where p.event_id = e.id and p.status = 'ready'))
     from events e where e.id = p_event);
 end $$;
@@ -1608,8 +1708,8 @@ end $$;
 create or replace function album_progress(p_event uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-      'members',    (select count(*) from event_members m where m.event_id = e.id),
-      'rolls_done', (select count(*) from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots),
+      'members',    (select count(*) from event_members m where m.event_id = e.id and m.user_id not in (select superadmin_ids())),
+      'rolls_done', (select count(*) from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots and m.user_id not in (select superadmin_ids())),
       'my_used',    (select m.shots_used from event_members m where m.event_id = e.id and m.user_id = auth.uid()),
       'max_shots',  e.max_shots,
       'photos',     (select count(*) from visible_photos(e.id)))
@@ -1629,8 +1729,8 @@ begin
   perform assert_superadmin();
   return query
     select e.id, e.name, pr.name,
-           (select count(*)::int from event_members m where m.event_id = e.id),
-           (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots),
+           (select count(*)::int from event_members m where m.event_id = e.id and m.user_id not in (select superadmin_ids())),
+           (select count(*)::int from event_members m where m.event_id = e.id and m.shots_used >= e.max_shots and m.user_id not in (select superadmin_ids())),
            (select count(*)::int from photos p where p.event_id = e.id and p.status = 'ready'
               and p.taken_at > now() - interval '1 hour'),
            (select max(p.taken_at) from photos p where p.event_id = e.id and p.status = 'ready')
@@ -3200,6 +3300,7 @@ revoke execute on all functions in schema public from public, anon;
 revoke execute on function
   log_audit(text, text, jsonb), assert_owner(uuid), assert_superadmin(), assert_not_banned(),
   gen_code(), handle_new_user(), visible_photos(uuid), my_verified_email(),
+  superadmin_ids(), assign_event_creator(uuid, text), claim_assigned_events(),
   open_now(events), owner_bytes(uuid), normalize_wa(text),
   due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]), r2_migration_batch(int),
   capacity_meters(), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),

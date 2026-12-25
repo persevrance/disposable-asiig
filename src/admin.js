@@ -1946,7 +1946,7 @@ const ACTIONS = {
 };
 const MODERATION = { hide: "menyembunyikan foto yang dilaporkan", block: "menyembunyikan foto dan memblokir pemotret", dismiss: "mengabaikan laporan foto" };
 const FIELDS = {
-  name: "nama", max_shots: "jatah", max_members: "batas peserta",
+  name: "nama", creator_email: "pembuat acara", max_shots: "jatah", max_members: "batas peserta",
   max_shots_limit: "batas potretan", max_members_limit: "batas peserta", storage_quota_mb: "kuota Supabase (MB)", r2_quota_mb: "kuota R2 (MB)",
   jpeg_quality: "kualitas JPEG", creator_event_limit: "batas acara bawaan", creator_storage_mb: "kuota storage bawaan (MB)",
 };
@@ -1990,7 +1990,7 @@ function describe(r) {
     case "ubah_acara": return `mengubah acara “${t}”: ${patch()}`;
     case "blokir_peserta": return `memblokir ${r.user_label || "peserta"} di acara “${t}”`;
     case "pulihkan_peserta": return `memulihkan ${r.user_label || "peserta"} di acara “${t}”`;
-    case "ubah_peran": return d.role ? `menjadikan ${r.target} ${roleName(d.role).toLowerCase()}${d.via === "pembayaran" ? ` (otomatis setelah pembayaran ${d.order})` : ""}` : `mencabut peran ${r.target}`;
+    case "ubah_peran": return d.role ? `menjadikan ${r.target} ${roleName(d.role).toLowerCase()}${d.via === "pembayaran" ? ` (otomatis setelah pembayaran ${d.order})` : d.via === "acara" ? " (ditunjuk sebagai pembuat acara)" : ""}` : `mencabut peran ${r.target}`;
     case "ubah_batas_acara": return `mengatur batas acara ${r.target}: ${d.limit === null || d.limit === undefined ? "tanpa batas" : `${d.limit} acara`}${d.used !== null && d.used !== undefined ? `, hitungan ${d.used}` : ""}`;
     case "ubah_pengaturan": return `mengubah pengaturan global: ${patch()}`;
     case "blokir_akun": return `memblokir akun ${t}`;

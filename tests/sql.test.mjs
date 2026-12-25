@@ -716,13 +716,14 @@ ok((await as("f", `select can_create_event() v`))[0].v === true && (await as("f"
 const fEv = (await as("f", `select create_event('Ultah Fani', 24, 30) id`))[0].id;
 let fRow = (await db.query(`select pay_status, creator_email from events where id = $1`, [fEv])).rows[0];
 ok(fRow.pay_status === "draft" && fRow.creator_email === "fani@x.id", "self-serve event is draft, creator_email = own email");
-await expectErr("f", `select set_event($1, $2)`, [fEv, { creator_email: "bukan-email" }], "EMAIL_TIDAK_VALID");
+await expectErr("admin", `select set_event($1, $2)`, [fEv, { creator_email: "bukan-email" }], "EMAIL_TIDAK_VALID");
 await as("f", `select set_event($1, $2)`, [fEv, { creator_email: " Klien@Kantor.ID " }]);
 const fo = (await as("f", `select start_order($1) o`, [fEv]))[0].o;
 await db.query(`select midtrans_notify($1, 'settlement', null, 'qris', $2)`, [fo.id, fo.amount]);
-const granted = (await db.query(`select role, event_limit from user_roles where email = 'klien@kantor.id'`)).rows[0];
-ok(granted?.role === "creator" && granted.event_limit === null, "paid event grants creator role to creator_email");
-ok((await db.query(`select count(*)::int n from audit_log where action = 'ubah_peran' and target = 'klien@kantor.id'`)).rows[0].n === 1, "role grant audited");
+const granted = (await db.query(`select role, event_limit from user_roles where email = 'fani@x.id'`)).rows[0];
+ok(!(await db.query(`select 1 from user_roles where email = 'klien@kantor.id'`)).rows.length, "pembeli tidak bisa menunjuk orang lain");
+ok(granted?.role === "creator" && granted.event_limit === null, "paid event grants creator role to buyer");
+ok((await db.query(`select count(*)::int n from audit_log where action = 'ubah_peran' and target = 'fani@x.id'`)).rows[0].n === 1, "role grant audited");
 for (const id of [draft, fr1, d2, fEv]) await as("admin", `select delete_event($1)`, [id]);
 ok((await db.query(`select count(*)::int n from orders where event_id is null`)).rows[0].n === 5, "orders kept after event deleted");
 // Metode bayar dipilih di layar Pembayaran: disimpan di pesanan, ganti metode = pesanan baru
@@ -956,6 +957,69 @@ await as("admin", `select admin_set_settings('{"email_enabled": false}')`);
 
 await as("host", `select delete_event($1)`, [ev]);
 ok((await db.query(`select count(*)::int n from photos`)).rows[0].n === 0, "delete_event cascades");
+
+// Superadmin menunjuk pembuat acara, dan superadmin tidak dihitung sebagai peserta
+{
+  await db.exec(`insert into auth.users (id, email, email_confirmed_at) values
+    ('00000000-0000-0000-0000-0000000000f1', 'Panitia@x.id', now()),
+    ('00000000-0000-0000-0000-0000000000f3', 'tamu1@x.id', now()), ('00000000-0000-0000-0000-0000000000f4', 'tamu2@x.id', now())`);
+  U.panitia = ["00000000-0000-0000-0000-0000000000f1", "panitia@x.id"];
+  U.baru = ["00000000-0000-0000-0000-0000000000f2", "baru@x.id"];
+  U.t1 = ["00000000-0000-0000-0000-0000000000f3", "tamu1@x.id"]; U.t2 = ["00000000-0000-0000-0000-0000000000f4", "tamu2@x.id"];
+  const mk = async (n) => (await as("admin", `select create_event($1, 3, 2) id`, [n]))[0].id;
+  const row = async (id) => (await db.query(`select * from events where id = $1`, [id])).rows[0];
+  const members = async (id) => (await as("admin", `select event_stats($1) s`, [id]))[0].s.members;
+
+  const a = await mk("Serah");
+  ok(await members(a) === 0, "superadmin pembuat tidak dihitung peserta");
+  ok((await as("admin", `select * from admin_events('Serah')`))[0].members === 0, "admin_events: superadmin tidak dihitung");
+  ok((await as("admin", `select album_progress($1) p`, [a]))[0].p.members === 0, "album_progress: superadmin tidak dihitung");
+  await as("admin", `select set_event($1, $2)`, [a, { creator_email: "admin@x.id" }]);
+  ok((await row(a)).owner_id === U.admin[0], "email sendiri: tetap milik superadmin");
+  await as("admin", `select set_event($1, $2)`, [a, { creator_email: " PANITIA@x.id " }]);
+  ok((await as("panitia", `select my_role() r`))[0].r === "creator", "yang ditunjuk otomatis berperan pembuat acara");
+  const st = (await as("panitia", `select * from my_status($1)`, [a]))[0];
+  ok(st.is_owner && st.can_manage && st.is_member && st.creator_email === null, "yang ditunjuk memiliki dan mengelola acaranya");
+  ok((await as("panitia", `select * from admin_events()`)).some((e) => e.event_id === a), "acara muncul di Dashboard-nya");
+  ok((await as("admin", `select can_manage($1) v`, [a]))[0].v, "superadmin tetap bisa mengelola");
+  await as("panitia", `select set_event($1, $2)`, [a, { name: "Diubah panitia" }]);
+
+  // kapasitas 2: panitia + 1 tamu; superadmin tidak memakan jatah
+  const kode = (await row(a)).join_code;
+  await as("t1", `select join_event($1)`, [kode]);
+  ok(await members(a) === 2, "kuota penuh tanpa menghitung superadmin");
+  await expectErr("t2", `select join_event($1)`, [kode], "ACARA_PENUH");
+  const lm = await as("panitia", `select * from list_members($1)`, [a]);
+  ok(lm.length === 3 && lm.filter((m) => m.is_superadmin).length === 1, "list_members menandai superadmin");
+  await db.query(`delete from event_members where event_id = $1 and user_id = $2`, [a, U.admin[0]]);
+  await as("admin", `select join_event($1)`, [kode]);
+  ok(await members(a) === 2, "superadmin bisa masuk acara penuh tanpa dihitung");
+
+  // belum pernah login: menunggu, lalu diserahkan saat email terverifikasi
+  const b = await mk("Tunggu");
+  await as("admin", `select set_event($1, $2)`, [b, { creator_email: "baru@x.id" }]);
+  const sb = (await as("admin", `select * from my_status($1)`, [b]))[0];
+  ok(sb.creator_pending && sb.creator_email === "baru@x.id" && sb.is_owner, "akun belum ada: menunggu");
+  await db.query(`insert into auth.users (id, email) values ($1, 'Baru@x.id')`, [U.baru[0]]);
+  ok((await row(b)).owner_id === U.admin[0], "email belum terverifikasi: belum diserahkan");
+  await db.query(`update auth.users set email_confirmed_at = now() where id = $1`, [U.baru[0]]);
+  ok((await row(b)).owner_id === U.baru[0] && !(await row(b)).creator_pending, "diserahkan saat terverifikasi");
+  ok((await as("baru", `select my_role() r`))[0].r === "creator", "peran aktif saat login pertama");
+
+  // acara berbayar milik orang lain: penunjukan oleh superadmin langsung menyerahkan aksesnya
+  const p = (await as("panitia", `select create_event('Berbayar', 3, 5) id`))[0].id;
+  await db.query(`update events set pay_status = 'paid' where id = $1`, [p]);
+  await as("admin", `select set_event($1, $2)`, [p, { creator_email: "tamu2@x.id" }]);
+  const sp = (await as("t2", `select * from my_status($1)`, [p]))[0];
+  ok(sp.is_owner && sp.can_manage && sp.pay_status === "paid", "acara berbayar: ditunjuk superadmin langsung bisa mengelola");
+  ok((await as("admin", `select * from my_status($1)`, [p]))[0].can_manage, "superadmin bukan peserta tetap bisa mengakses");
+
+  // bukan superadmin: mengisi creator_email tidak memindahkan acara atau memberi peran
+  await as("panitia", `select set_event($1, $2)`, [a, { creator_email: "t1@x.id" }]);
+  ok((await row(a)).owner_id === U.panitia[0] && !(await db.query(`select 1 from user_roles where email = 't1@x.id'`)).rows.length, "pembuat acara tidak bisa memberi peran");
+  await expectErr("panitia", `select assign_event_creator($1, 'c@x.id')`, [a], "permission denied");
+  await expectErr("c", `select * from superadmin_ids()`, [], "permission denied");
+}
 
 // reset then reinstall
 await db.exec(read("reset.sql"));

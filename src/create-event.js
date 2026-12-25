@@ -60,6 +60,7 @@ export async function renderCreate(setView, { me } = {}) {
     confirmDialog({ title: "Kuota storage penuh", text: `Acara Anda memakai ${fmtBytes(quota.storage_bytes)} dari ${fmtBytes(quota.storage_limit_mb * 1048576)}. Hapus acara lama atau hubungi superadmin.`, ok: "Mengerti", cancel: "Tutup" });
     return;
   }
+  const isAdmin = Boolean(gate?.bypass); // hanya superadmin yang bisa menunjuk pembuat acara
   const small = Boolean(gate && !gate.bypass && gate.mode === "limited");
   const paid = Boolean(price?.payments_enabled && !gate?.bypass);
   // Batas potretan mengikuti rentang harga tertinggi saat pembayaran aktif
@@ -151,8 +152,8 @@ export async function renderCreate(setView, { me } = {}) {
       </div>
       <label>Nama acara<input name="name" required maxlength="80" placeholder="Contoh: Wisuda Angkatan 2026" value="${esc(D.name)}" autocomplete="off" /></label>
       <label>Ditampilkan sebagai penyelenggara<input name="host" maxlength="60" placeholder="Contoh: Panitia Wisuda" value="${esc(D.host)}" /></label>
-      ${paid ? `<label>Email pembuat acara<input name="creatorEmail" type="email" inputmode="email" autocomplete="email" required placeholder="nama@email.com" value="${esc(D.creatorEmail)}" aria-describedby="cr-email-hint" />
-        <small id="cr-email-hint" class="hint">Otomatis menjadi pembuat acara setelah pembayaran lunas: bisa mengelola acara ini dan membuat acara berikutnya di Dashboard. Login Google harus memakai email ini.</small></label>` : ""}
+      ${isAdmin ? `<label>Email pembuat acara<input name="creatorEmail" type="email" inputmode="email" autocomplete="email" required placeholder="nama@email.com" value="${esc(D.creatorEmail)}" aria-describedby="cr-email-hint" />
+        <small id="cr-email-hint" class="hint">Isi email orang lain untuk menyerahkan acara ini kepadanya: ia langsung menjadi pembuat acara. Bila belum pernah login, acara diserahkan saat login pertama dengan email ini.</small></label>` : ""}
       <button type="button" class="linklike cr-dup" data-act="dup">${ICON.copy} Duplikat dari acara sebelumnya</button>`,
     { sub: "Template mengisi pengaturan awal. Semuanya tetap bisa diubah.", back: false });
     view.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => {
@@ -402,7 +403,7 @@ export async function renderCreate(setView, { me } = {}) {
   }
   function valid() {
     if (D.step === 1 && !D.name.trim()) { toast("Isi nama acara."); f().name?.focus(); return false; }
-    if (D.step === 1 && paid && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(D.creatorEmail)) { toast("Isi email pembuat acara yang valid."); f().creatorEmail?.focus(); return false; }
+    if (D.step === 1 && isAdmin && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(D.creatorEmail)) { toast("Isi email pembuat acara yang valid."); f().creatorEmail?.focus(); return false; }
     if (D.step === 2) {
       const s = fromLocalInput(D.starts), e = fromLocalInput(D.ends);
       // Jadwal wajib: mulai dan selesai (setelah acara aktif, mengubah jadwal selesai berbayar)
@@ -448,7 +449,7 @@ export async function renderCreate(setView, { me } = {}) {
       host_name: D.host, album_private: D.albumPrivate, date_stamp: D.dateStamp,
       allow_gallery: D.gallery, allow_front: D.front, lock_until_start: Boolean(D.lockStart && D.starts),
       show_instantly: D.open === "instant",
-      ...(paid && D.creatorEmail ? { creator_email: D.creatorEmail } : {}),
+      ...(isAdmin && D.creatorEmail ? { creator_email: D.creatorEmail } : {}),
     };
     try { await rpc("set_event", { p_event: id, p_patch: patch }); }
     catch (e) { toast("Acara dibuat, tetapi sebagian pengaturan gagal disimpan: " + friendly(e), 6000); }

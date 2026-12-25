@@ -7,6 +7,7 @@
 -- =====================================================================
 
 drop trigger if exists on_auth_user_created on auth.users;
+drop trigger if exists on_auth_user_ready_claim_events on auth.users;
 
 drop policy if exists "unggah foto yang dipesan" on storage.objects;
 drop policy if exists "baca foto album"          on storage.objects;
@@ -38,6 +39,7 @@ drop function if exists
   hide_photo(uuid, boolean), block_member(uuid, uuid, boolean),
   release_pending(uuid, uuid), list_members(uuid), owner_paths(uuid), delete_event(uuid),
   -- v2
+  superadmin_ids(), assign_event_creator(uuid, text), claim_assigned_events(),
   valid_film(text), is_superadmin(), my_role(), can_manage(uuid),
   assert_superadmin(), assert_not_banned(), log_audit(text, text, jsonb), get_settings(),
   event_preview(text), claim_downloads(uuid, uuid[]), set_cover(uuid, text),
