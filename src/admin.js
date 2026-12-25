@@ -340,7 +340,7 @@ async function ringkasan(body) {
       </div>
 
       <div class="card errors-card">
-        <h3>Kegagalan kamera terbaru</h3>
+        <h3>Kegagalan kamera 30 hari terakhir</h3>
         ${errors.length ? `
         <div class="table-scroll"><table class="stack">
           <thead><tr><th>Waktu</th><th>Masalah</th><th>Peserta · acara</th><th>Perangkat</th></tr></thead>
@@ -563,14 +563,18 @@ const CREATION_MODES = {
   closed:  { label: "Tutup",       title: "Pembuatan acara ditutup", badge: "Ditutup", tone: "closed",
              desc: "Tidak ada acara baru yang bisa dibuat, dan tamu atau roll acara yang ada tidak bisa ditambah. Pesan di bawah ditampilkan ke penyelenggara." },
 };
+// Keterangan mengikuti batas yang sedang dipakai (Anggaran kapasitas), bukan nama paket yang ditulis mati
 const METERS = {
-  storage:   { name: "Storage foto (anggaran)", bytes: true, note: "Supabase Storage + R2, dibagi anggaran yang Anda tetapkan" },
-  database:  { name: "Database", bytes: true, note: "Batas paket Supabase (Pro 8 GB)" },
-  mau:       { name: "Pengguna aktif 30 hari", note: "MAU paket Supabase (Pro 100.000)" },
-  r2_writes: { name: "Operasi tulis R2 bulan ini", note: "Gratis sampai 1 juta per bulan; tiap foto = 3 operasi" },
-  worker:    { name: "Request Worker bulan ini", note: "Perkiraan: foto bulan ini × request per foto. Workers Paid termasuk 10 juta, lalu US$0,30 per juta" },
-  realtime:  { name: "Koneksi realtime puncak", note: "Perkiraan: 60% peserta acara terbuka sampai 300 tamu; puncak = hari terjadwal terpadat" },
+  storage:   { name: "Storage foto", bytes: true, note: (m) => (m.backend === "r2"
+    ? "Cloudflare R2, tempat foto baru. Lewat batas gratis tetap jalan, kelebihannya ditagih per GB"
+    : "Supabase Storage, tempat foto baru. Unggahan gagal bila penuh") },
+  database:  { name: "Database", bytes: true, note: (m) => (Number(m.cap) <= 536870912 ? "Batas Supabase Free (500 MB). Lewat batas, database hanya bisa dibaca" : "Batas paket Supabase Anda") },
+  mau:       { name: "Pengguna aktif 30 hari", note: (m) => `Login dalam 30 hari. Batas ${Number(m.cap) <= 50000 ? "Supabase Free" : "paket Supabase Anda"}; angka tagihan resmi ada di dasbor Supabase` },
+  r2_writes: { name: "Operasi tulis R2 bulan ini", note: () => "Gratis sampai 1 juta per bulan; tiap foto = 3 operasi. Lewat batas ditagih, tidak berhenti" },
+  worker:    { name: "Request Worker hari ini", note: (m) => `Foto hari ini × request per foto; perkiraan = hari terjadwal terpadat. ${Number(m.cap) <= 100000 ? "Workers Free: 100.000 per hari, reset pukul 07.00 WIB" : "Batas harian yang Anda tetapkan"}` },
+  realtime:  { name: "Koneksi realtime puncak", note: () => "60% peserta acara terbuka sampai 150 tamu; perkiraan = hari terjadwal terpadat. Lewat batas, album tetap jalan dengan muat ulang tiap 15 detik" },
 };
+const fmtPct = (p) => { const n = Number(p) || 0; return n > 0 && n < 1 ? "<1%" : `${n.toFixed(0)}%`; };
 const capLevel = (m) => {
   const p = Math.max(Number(m.pct) || 0, Number(m.proj_pct) || 0);
   return p >= 90 ? ["Kritis", "bad"] : p >= 75 ? ["Waspada", "warn"] : ["Aman", "ok"];
@@ -618,7 +622,7 @@ async function pembuatan(body) {
           <span class="hint">Diperbarui ${esc(fmtDate(c.at))} · termasuk ${fmtNum(c.scheduled_events)} acara terjadwal 30 hari ke depan (${fmtNum(c.scheduled_photos)} foto perkiraan)</span>
         </div>
         <div class="cap-grid">${c.meters.map((m) => {
-          const meta = METERS[m.key] || { name: m.key, note: "" };
+          const meta = METERS[m.key] || { name: m.key, note: () => "" };
           const [lv, tone] = capLevel(m);
           const pct = Math.min(100, Number(m.pct) || 0), proj = Math.min(100, Number(m.proj_pct) || 0);
           return `
@@ -628,7 +632,7 @@ async function pembuatan(body) {
             <div class="cap-bar" role="img" aria-label="${esc(meta.name)}: ${pct.toFixed(0)}% terpakai, perkiraan ${proj.toFixed(0)}%">
               <span class="now" style="width:${pct}%"></span><span class="proj" style="left:${pct}%;width:${Math.max(0, proj - pct)}%"></span>
             </div>
-            <small>${pct.toFixed(0)}% sekarang · ${proj.toFixed(0)}% perkiraan. ${esc(meta.note)}</small>
+            <small>${fmtPct(m.pct)} sekarang · ${fmtPct(m.proj_pct)} perkiraan. ${esc(meta.note(m))}</small>
           </div>`;
         }).join("")}</div>
         <div class="cap-legend">
@@ -636,13 +640,13 @@ async function pembuatan(body) {
           <span><i class="proj"></i>Perkiraan setelah acara terjadwal</span>
           <span>Waspada mulai 75%, kritis mulai 90%</span>
         </div>
-        <p class="hint">Request Worker dan koneksi realtime tidak tercatat di database, jadi meternya dihitung dari model (bertanda "perkiraan"); angka pastinya ada di dasbor Cloudflare dan Supabase. Album acara di atas 300 tamu memakai polling, bukan realtime.</p>
+        <p class="hint">Request Worker dan koneksi realtime tidak tercatat di database, jadi meternya dihitung dari model (bertanda "perkiraan"); angka pastinya ada di dasbor Cloudflare dan Supabase. Album acara di atas 150 tamu memakai muat ulang berkala, bukan realtime. Melewati batas gratis R2 atau koneksi realtime tidak menutup pembuatan acara.</p>
         <details class="advanced">
           <summary>Anggaran kapasitas</summary>
           <form class="settings cap-settings">
             <div class="date-row">
-              <label>Anggaran storage (GB)<input type="number" name="capacity_storage_gb" min="1" max="1000000" value="${c.settings.capacity_storage_gb}" /></label>
-              <label>Batas database (GB)<input type="number" name="capacity_db_gb" min="1" max="100000" value="${c.settings.capacity_db_gb}" /></label>
+              <label>Pengaman storage R2 (GB, batas biaya)<input type="number" name="capacity_storage_gb" min="1" max="1000000" value="${c.settings.capacity_storage_gb}" /></label>
+              <label>Batas database (GB)<input type="number" name="capacity_db_gb" min="0.1" step="0.1" max="100000" value="${c.settings.capacity_db_gb}" /></label>
             </div>
             <div class="date-row">
               <label>Batas MAU<input type="number" name="capacity_mau" min="100" max="100000000" value="${c.settings.capacity_mau}" /></label>
@@ -654,10 +658,10 @@ async function pembuatan(body) {
             </div>
             <div class="date-row">
               <label>Batas koneksi realtime<input type="number" name="capacity_realtime" min="10" max="1000000" value="${c.settings.capacity_realtime}" /></label>
-              <label>Request Worker per bulan<input type="number" name="capacity_worker_req" min="100000" max="100000000000" value="${c.settings.capacity_worker_req}" /></label>
+              <label>Request Worker per hari<input type="number" name="capacity_worker_req" min="1000" max="100000000000" value="${c.settings.capacity_worker_req}" /></label>
             </div>
             <label>Request Worker per foto (model)<input type="number" name="worker_req_per_photo" min="1" max="10000" value="${c.settings.worker_req_per_photo}" /></label>
-            <p class="hint">Perkiraan per acara = tamu × roll × 70% × ukuran foto. Acara juga masuk "Perlu ditinjau" bila perkiraannya lebih dari 5% anggaran storage.</p>
+            <p class="hint">Perkiraan per acara = tamu × roll × 70% × ukuran foto. Acara juga masuk "Perlu ditinjau" bila perkiraannya lebih dari 5% pengaman storage. Setelah naik paket (Supabase Pro atau Workers Paid), sesuaikan angka di sini.</p>
             <button class="btn small" type="submit">Simpan anggaran</button>
           </form>
         </details>
@@ -691,7 +695,7 @@ async function pembuatan(body) {
   body.replaceChildren(view);
   const f = (n) => view.querySelector(`[name="${n}"]`);
   const worst = Math.max(0, ...c.meters.map((m) => Number(m.pct) || 0));
-  foldOnPhone(view.querySelector('[aria-labelledby="h-cap"]'), `tertinggi ${worst.toFixed(0)}%`);
+  foldOnPhone(view.querySelector('[aria-labelledby="h-cap"]'), `tertinggi ${fmtPct(worst)}`);
   foldOnPhone(view.querySelector('[aria-labelledby="h-auto"]'));
 
   function showMode() {

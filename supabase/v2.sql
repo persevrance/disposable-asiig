@@ -1454,7 +1454,7 @@ begin
     vapid_public_key  = case when p_patch ? 'vapid_public_key'
                              then nullif(trim(p_patch->>'vapid_public_key'), '') else vapid_public_key end,
     capacity_storage_gb = coalesce((p_patch->>'capacity_storage_gb')::int, capacity_storage_gb),
-    capacity_db_gb      = coalesce((p_patch->>'capacity_db_gb')::int,      capacity_db_gb),
+    capacity_db_gb      = coalesce((p_patch->>'capacity_db_gb')::numeric,      capacity_db_gb),
     capacity_mau        = coalesce((p_patch->>'capacity_mau')::int,        capacity_mau),
     capacity_r2_writes  = coalesce((p_patch->>'capacity_r2_writes')::int,  capacity_r2_writes),
     capacity_auto_warn  = coalesce((p_patch->>'capacity_auto_warn')::boolean,  capacity_auto_warn),
@@ -1699,6 +1699,7 @@ begin
       from client_errors c
       left join profiles pr on pr.id = c.user_id
       left join events e on e.id = c.event_id
+     where c.at > now() - interval '30 days'  -- penghapusan baru berjalan saat ada laporan baru
      order by c.at desc
      limit least(greatest(p_limit, 1), 500);
 end $$;
@@ -2340,6 +2341,27 @@ alter table app_settings
   add column if not exists photo_mb_estimate numeric(6, 2) not null default 1.79
     check (photo_mb_estimate between 0.1 and 50);
 
+-- Batas mengikuti paket yang dipakai: Supabase Free (database 500 MB, 50.000 MAU, 200 koneksi
+-- realtime) dan Cloudflare Workers Free (100.000 request per HARI). Dijalankan sekali saja
+-- (penanda: tipe capacity_db_gb masih int), jadi angka yang diubah setelah naik paket tidak
+-- ditimpa saat file ini dijalankan ulang. capacity_worker_req sejak ini = batas per hari.
+do $$ begin
+  if (select data_type from information_schema.columns
+       where table_schema = 'public' and table_name = 'app_settings' and column_name = 'capacity_db_gb') = 'integer' then
+    alter table app_settings drop constraint if exists app_settings_capacity_db_gb_check;
+    alter table app_settings drop constraint if exists app_settings_capacity_worker_req_check;
+    alter table app_settings
+      alter column capacity_db_gb type numeric(8, 2),
+      alter column capacity_db_gb set default 0.5,
+      alter column capacity_mau set default 50000,
+      alter column capacity_realtime set default 200,
+      alter column capacity_worker_req set default 100000,
+      add constraint app_settings_capacity_db_gb_check check (capacity_db_gb between 0.1 and 100000),
+      add constraint app_settings_capacity_worker_req_check check (capacity_worker_req between 1000 and 100000000000);
+    update app_settings set capacity_db_gb = 0.5, capacity_mau = 50000, capacity_realtime = 200, capacity_worker_req = 100000;
+  end if;
+end $$;
+
 -- Akun yang menekan "Kabari saya" saat pembuatan acara ditutup
 create table if not exists creation_waitlist (
   user_id uuid primary key references profiles(id) on delete cascade,
@@ -2454,6 +2476,10 @@ language sql immutable as $$
                             'proj_pct', round(100 * greatest(p_used, p_proj) / nullif(p_cap, 0), 1));
 $$;
 
+-- guard_pct (opsional) = persen yang dipakai pengaman otomatis bila berbeda dari yang tampil:
+-- melewati batas gratis R2 hanya ditagih, dan tanpa realtime album kembali ke polling, jadi
+-- keduanya tidak menutup pembuatan acara. Perkiraan Worker untuk satu hari padat hanya memberi
+-- peringatan (tidak menutup semua tanggal); pemakaian nyata hari ini tetap dijaga.
 -- Pemakaian sekarang dan perkiraan setelah acara terjadwal 30 hari ke depan, untuk batas
 -- yang bisa diukur dari database. Request Worker dan koneksi realtime puncak dipantau di
 -- dasbor Cloudflare dan Supabase (tidak tercatat di database).
@@ -2463,7 +2489,7 @@ declare
   s app_settings%rowtype;
   v_events int; v_guests bigint; v_photos numeric; v_month_photos numeric;
   v_store numeric; v_db numeric; v_mau numeric; v_writes numeric;
-  v_rt numeric; v_rt_proj numeric; v_taken numeric;
+  v_rt numeric; v_rt_proj numeric; v_taken numeric; v_day numeric; v_all numeric; v_r2 boolean;
 begin
   select * into s from app_settings;
   select count(*), coalesce(sum(e.max_members), 0),
@@ -2473,8 +2499,12 @@ begin
     into v_events, v_guests, v_photos, v_month_photos
     from events e
    where e.starts_at >= now() and e.starts_at < now() + interval '30 days';
-  select coalesce(sum(size), 0) into v_store from stored_objects;
-  v_db := pg_database_size(current_database());
+  -- Storage yang diukur = tempat foto baru disimpan, dengan kuotanya sendiri (sama dengan Ringkasan)
+  v_r2 := s.storage_backend = 'r2';
+  select coalesce(sum(size), 0) into v_all from stored_objects;
+  if v_r2 then select coalesce(sum(size), 0) into v_store from r2_objects; else v_store := v_all; end if;
+  -- Supabase menghitung semua database di dalam proyek, bukan hanya database aplikasi
+  select sum(pg_database_size(datname)) into v_db from pg_database where has_database_privilege(datname, 'connect');
   select count(*) into v_mau from auth.users where last_sign_in_at > now() - interval '30 days';
   select count(*) into v_writes from r2_objects where at >= date_trunc('month', now());
   -- Realtime (perkiraan): 60% peserta acara terbuka sampai 150 tamu (REALTIME_MAX di
@@ -2487,29 +2517,41 @@ begin
     from (select sum(e.max_members) day_guests from events e
            where e.max_members <= 150 and e.starts_at >= now() and e.starts_at < now() + interval '30 days'
            group by date_trunc('day', e.starts_at)) d;
-  -- Request Worker (perkiraan model): foto bulan ini × request per foto
-  select count(*) into v_taken from photos where taken_at >= date_trunc('month', now());
+  -- Request Worker (perkiraan model): foto hari ini (UTC, sama dengan reset Cloudflare) × request
+  -- per foto; perkiraan = hari terjadwal dengan foto terbanyak
+  select count(*) into v_taken from photos
+   where taken_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc';
+  select coalesce(max(day_photos), 0) into v_day
+    from (select sum(case when e.unlimited then s.unlimited_est_photos else event_photo_estimate(e.max_members, e.max_shots) end) day_photos
+            from events e
+           where e.starts_at >= now() and e.starts_at < now() + interval '30 days'
+           group by date_trunc('day', e.starts_at at time zone 'utc')) d;
   return jsonb_build_object(
     'scheduled_events', v_events,
     'scheduled_guests', v_guests,
     'scheduled_photos', round(v_photos),
     'at', now(),
     'meters', jsonb_build_array(
-      capacity_meter('storage', v_store, s.capacity_storage_gb * 1073741824.0,
-                     v_store + v_photos * s.photo_mb_estimate * 1048576),
+      capacity_meter('storage', v_store, (case when v_r2 then s.r2_quota_mb else s.storage_quota_mb end) * 1048576.0,
+                     v_store + v_photos * s.photo_mb_estimate * 1048576)
+        || jsonb_build_object('backend', s.storage_backend)
+        || case when v_r2 then jsonb_build_object('guard_pct', round(100 * (v_all + v_photos * s.photo_mb_estimate * 1048576)
+                                                                    / (s.capacity_storage_gb * 1073741824.0), 1)) else '{}' end,
       capacity_meter('database', v_db, s.capacity_db_gb * 1073741824.0, v_db + v_photos * 2048),
       capacity_meter('mau', v_mau, s.capacity_mau, v_mau + v_guests),
       capacity_meter('r2_writes', v_writes, s.capacity_r2_writes, v_writes + v_month_photos * 3),
       capacity_meter('worker', v_taken * s.worker_req_per_photo, s.capacity_worker_req,
-                     (v_taken + v_month_photos) * s.worker_req_per_photo) || '{"estimate": true}',
+                     v_day * s.worker_req_per_photo)
+        || jsonb_build_object('estimate', true, 'guard_pct', round(100.0 * v_taken * s.worker_req_per_photo / s.capacity_worker_req, 1)),
       capacity_meter('realtime', round(v_rt), s.capacity_realtime, round(greatest(v_rt, v_rt_proj)))
-        || '{"estimate": true}'));
+        || '{"estimate": true, "guard_pct": 0}'));
 end $$;
 
--- Persen tertinggi (sekarang atau perkiraan) dari semua meter
+-- Persen tertinggi (sekarang atau perkiraan) dari semua meter, untuk pengaman otomatis
 create or replace function capacity_peak(p jsonb) returns numeric
 language sql immutable as $$
-  select coalesce(max(greatest(coalesce((m->>'pct')::numeric, 0), coalesce((m->>'proj_pct')::numeric, 0))), 0)
+  select coalesce(max(coalesce((m->>'guard_pct')::numeric,
+                      greatest(coalesce((m->>'pct')::numeric, 0), coalesce((m->>'proj_pct')::numeric, 0)))), 0)
     from jsonb_array_elements(p->'meters') m;
 $$;
 

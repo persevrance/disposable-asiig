@@ -507,6 +507,23 @@ await as("host", `select join_creation_waitlist(true)`);
 ok((await as("host", `select creation_state() s`))[0].s.waiting === true, "waitlist joined");
 await db.query(`insert into push_subscriptions (endpoint, user_id, p256dh, auth) values ('https://push/x', $1, 'k', 'a')`, [U.host[0]]);
 ok((await db.query(`select * from due_waitlist_notifications()`)).rows.length === 0, "no waitlist push while closed");
+// Batas mengikuti paket gratis; menjalankan ulang v2.sql tidak menimpa angka setelah naik paket
+{
+  const lim = async () => (await db.query(`select capacity_db_gb::float db, capacity_mau mau, capacity_realtime rt, capacity_worker_req::int w from app_settings`)).rows[0];
+  const l = await lim();
+  ok(l.db === 0.5 && l.mau === 50000 && l.rt === 200 && l.w === 100000, "batas kapasitas = Supabase Free + Workers Free");
+  await as("admin", `select admin_set_settings($1)`, [{ capacity_db_gb: 8, capacity_mau: 100000 }]);
+  await db.exec(read("v2.sql"));
+  ok((await lim()).db === 8 && (await lim()).mau === 100000, "batas yang diubah tidak ditimpa saat v2.sql dijalankan ulang");
+  await as("admin", `select admin_set_settings($1)`, [{ capacity_db_gb: 0.5, capacity_mau: 50000 }]);
+  await db.exec(`update app_settings set storage_backend = 'r2'`);
+  const m = Object.fromEntries((await db.query(`select capacity_meters() c`)).rows[0].c.meters.map((x) => [x.key, x]));
+  ok(m.storage.backend === "r2" && Number(m.storage.cap) === (await db.query(`select r2_quota_mb q from app_settings`)).rows[0].q * 1048576 && m.storage.guard_pct !== undefined, "storage = kuota R2, pengaman terpisah");
+  const pk = (await db.query(`select capacity_peak('{"meters":[{"pct":300,"proj_pct":300,"guard_pct":0},{"pct":4,"proj_pct":9}]}') p`)).rows[0].p;
+  ok(Number(pk) === 9, "meter lunak tidak memicu pengaman");
+  ok(Number(m.worker.guard_pct) === Number(m.worker.pct), "perkiraan Worker hanya memberi peringatan");
+  await db.exec(`update app_settings set storage_backend = 'supabase'`);
+}
 // Jadwal buka lagi lewat: efektif Buka, lalu capacity_tick menyimpannya
 await db.exec(`update app_settings set creation_reopen_at = now() - interval '1 minute'`);
 ok((await as("host", `select creation_state() s`))[0].s.mode === "open", "reopen_at passed = open");
