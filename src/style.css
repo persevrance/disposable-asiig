@@ -451,7 +451,7 @@ button.ctl:active:not(:disabled) { transform: scale(.94); }
 .zip-parts { display: grid; gap: .5rem; margin-top: .5rem; }
 .zip-parts .btn { justify-content: flex-start; }
 ul.plain { margin: 0 0 .75rem; padding-left: 1.1rem; display: grid; gap: .25rem; font-size: .9rem; }
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow-x: auto; position: relative; }
 details summary { cursor: pointer; color: var(--sky); font-size: .8rem; margin-top: .2rem; }
 details code { display: block; margin-top: .3rem; white-space: pre-wrap; }
 .roll-head { display: flex; justify-content: space-between; align-items: start; gap: .75rem; margin-bottom: .5rem; }
@@ -817,7 +817,9 @@ body.show-page { background: #0a0e17; overflow: hidden; }
 /* Dua isian berdampingan yang bertumpuk saat sempit (tanggal mulai/selesai, kuota) */
 .date-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 0 .75rem; }
 .date-row > label { min-width: 0; }
-input[type="datetime-local"], input[type="date"] { min-width: 0; max-width: 100%; }
+/* Safari iPhone memberi input tanggal lebar bawaan yang mengabaikan box-sizing: matikan gayanya */
+input[type="datetime-local"], input[type="date"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; }
+input::-webkit-date-and-time-value { text-align: left; }
 .quota-row .quota-active { display: none; margin-left: .35rem; vertical-align: 1px; }
 .quota-row label.active .quota-active { display: inline-block; justify-self: start; }
 .storage-row { display: grid; gap: .35rem; margin-bottom: .35rem; }

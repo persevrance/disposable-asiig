@@ -743,7 +743,7 @@ html.dark .tile img { background: #1a2233; }
 .auto-rule + .auto-rule { border-top: 1px solid var(--line); }
 .auto-rule > span { display: grid; gap: 2px; flex: 1; }
 .auto-rule small { color: var(--muted); font-size: .82rem; }
-.chan-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 1rem; }
+.chan-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 0 1rem; }
 .chan-groups .auto-rule { padding: .35rem 0; }
 .fee-set { margin-top: .5rem; }
 .fee-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
@@ -848,15 +848,18 @@ html.dark .tile img { background: #1a2233; }
 .pay-row small { color: var(--muted); font-size: .8rem; }
 
 /* Keuangan (superadmin) */
-.finance { display: grid; gap: 1rem; }
-.finance .card { margin: 0; display: grid; gap: .75rem; }
+/* minmax(0, 1fr): tabel lebar bergeser di dalam kartunya, tidak melebarkan halaman */
+.finance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.finance .card { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.finance fieldset { min-width: 0; }
+.finance .order-table { min-width: 720px; }
 .finance h3 { margin: 0; }
 .mid-health { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; font-size: .88rem; }
 .mid-health small { color: var(--muted); }
 .copy-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 .copy-row code { background: var(--bg-2); padding: .5rem .7rem; border-radius: 10px; word-break: break-all; flex: 1; min-width: 0; }
 .price-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
-@media (max-width: 860px) { .price-grid { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .price-grid { grid-template-columns: minmax(0, 1fr); } }
 .price-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .6rem; padding: .25rem 0; }
 .price-row label { display: flex; align-items: center; gap: .35rem; margin: 0; }
 .price-row input { width: 110px; }

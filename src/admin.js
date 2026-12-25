@@ -129,9 +129,9 @@ function chips(options, value, onChange, label) {
   return n;
 }
 
-function pagerEl(total, offset, onPage) {
+function pagerEl(total, offset, onPage, size = PAGE) {
   const from = total ? offset + 1 : 0;
-  const to = Math.min(offset + PAGE, total);
+  const to = Math.min(offset + size, total);
   const n = el(`
     <div class="pager">
       <span>${from}–${to} dari ${Number(total).toLocaleString("id-ID")}</span>
@@ -140,7 +140,7 @@ function pagerEl(total, offset, onPage) {
         <button class="btn small" data-p="1" ${to >= total ? "disabled" : ""}>Berikutnya ›</button>
       </div>
     </div>`);
-  n.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => onPage(Math.max(0, offset + Number(b.dataset.p) * PAGE))));
+  n.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => onPage(Math.max(0, offset + Number(b.dataset.p) * size))));
   return n;
 }
 
@@ -198,7 +198,7 @@ function shortUA(ua = "") {
 async function ringkasan(body) {
   const [o, overdue, errors, live, trends] = await Promise.all([
     rpc("admin_overview"), rpc("admin_overdue_events"),
-    rpc("admin_client_errors", { p_limit: 20 }), rpc("admin_live_events"),
+    rpc("admin_client_errors", { p_limit: 500 }), rpc("admin_live_events"),
     rpc("admin_trends", { p_days: 30 }).catch(() => []),
   ]);
   // Dua tempat penyimpanan, masing-masing dengan kuotanya. Foto baru masuk ke yang aktif.
@@ -341,18 +341,28 @@ async function ringkasan(body) {
         ${errors.length ? `
         <div class="table-scroll"><table class="stack">
           <thead><tr><th>Waktu</th><th>Masalah</th><th>Peserta · acara</th><th>Perangkat</th></tr></thead>
-          <tbody>${errors.map((r) => `
+          <tbody></tbody>
+        </table></div>
+        <div class="errors-pager"></div>` : `<p class="hint">Belum ada laporan. Laporan dikirim otomatis saat kamera peserta gagal dibuka atau menampilkan gambar hitam.</p>`}
+      </div>
+    </div>`);
+  body.replaceChildren(view);
+  // Kegagalan kamera: semua laporan (disimpan 30 hari) sudah dimuat, dibagi per halaman di sini
+  const ERR_PAGE = 5;
+  const showErrors = (offset) => {
+    view.querySelector(".errors-card tbody").innerHTML = errors.slice(offset, offset + ERR_PAGE).map((r) => `
             <tr>
               <td data-label="Waktu"><small>${esc(fmtDate(r.at))}</small></td>
               <td><b>${esc(ERROR_KINDS[r.kind] || r.kind)}</b>${r.detail ? `<details><summary>Detail</summary><code>${esc(r.detail)}</code></details>` : ""}</td>
               <td data-label="Peserta"><small>${esc(r.user_name || "-")}<br>${esc(r.event_name || "-")}</small></td>
               <td data-label="Perangkat"><small>${esc(shortUA(r.ua))}</small></td>
-            </tr>`).join("")}
-          </tbody>
-        </table></div>` : `<p class="hint">Belum ada laporan. Laporan dikirim otomatis saat kamera peserta gagal dibuka atau menampilkan gambar hitam.</p>`}
-      </div>
-    </div>`);
-  body.replaceChildren(view);
+            </tr>`).join("");
+    if (errors.length > ERR_PAGE) view.querySelector(".errors-pager").replaceChildren(pagerEl(errors.length, offset, (o) => {
+      showErrors(o);
+      view.querySelector(".errors-card").scrollIntoView({ block: "start" });
+    }, ERR_PAGE));
+  };
+  if (errors.length) showErrors(0);
   const grid = view.querySelector(".trend-grid");
   if (grid) {
     grid.append(
@@ -1938,7 +1948,7 @@ const resNote = (r) => ({ 1280: " · ±0,4 MB/foto", 1600: " · ±0,6 MB/foto", 
 // ---------- Log: kalimat yang terbaca, bisa disaring ----------
 const ACTIONS = {
   buat_acara: "Membuat acara", ubah_acara: "Mengubah acara", hapus_acara: "Menghapus acara",
-  ubah_sampul: "Mengubah sampul", blokir_peserta: "Memblokir peserta", pulihkan_peserta: "Memulihkan peserta",
+  ubah_sampul: "Mengubah sampul", ganti_kode: "Mengganti kode undangan", blokir_peserta: "Memblokir peserta", pulihkan_peserta: "Memulihkan peserta",
   ubah_peran: "Mengubah peran", ubah_batas_acara: "Mengubah batas acara",
   ubah_pengaturan: "Mengubah pengaturan global", blokir_akun: "Memblokir akun", pulihkan_akun: "Memulihkan akun",
   ubah_batas_storage: "Mengubah kuota storage", moderasi: "Menindak laporan foto",
@@ -1986,6 +1996,7 @@ function describe(r) {
     case "kode_promo": return `menyimpan kode promo ${r.target}`;
     case "ubah_status_bayar": return `mengubah status bayar acara “${t}” menjadi ${({ free: "gratis", draft: "draf", paid: "lunas" })[d.status] || d.status}`;
     case "hapus_acara": return `menghapus acara “${d.name || t}”${d.files !== undefined ? ` (${d.files} file)` : ""}`;
+    case "ganti_kode": return `mengganti kode undangan acara “${t}”`;
     case "ubah_sampul": return `${d.path ? "mengganti" : "menghapus"} sampul acara “${t}”`;
     case "ubah_acara": return `mengubah acara “${t}”: ${patch()}`;
     case "blokir_peserta": return `memblokir ${r.user_label || "peserta"} di acara “${t}”`;

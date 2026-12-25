@@ -1019,6 +1019,11 @@ ok((await db.query(`select count(*)::int n from photos`)).rows[0].n === 0, "dele
   const sr = (await as("t2", `select * from my_status($1)`, [p]))[0];
   ok(!sr.can_manage && !sr.is_owner && sr.is_member && (await row(p)).owner_id === U.admin[0], "dicabut: tetap peserta, tidak bisa mengelola");
 
+  const kodeBaru = (await as("panitia", `select rotate_code($1) k`, [a]))[0].k;
+  ok(kodeBaru !== kode && (await db.query(`select count(*)::int n from audit_log where action = 'ganti_kode' and target = $1`, [a])).rows[0].n === 1, "ganti kode tercatat di log");
+  await expectErr("t2", `select join_event($1)`, [kode], "KODE_SALAH");
+  await expectErr("t1", `select rotate_code($1)`, [a], "BUKAN_PEMILIK");
+
   // bukan superadmin: mengisi creator_email tidak memindahkan acara atau memberi peran
   await as("panitia", `select set_event($1, $2)`, [a, { creator_email: "t1@x.id" }]);
   ok((await row(a)).owner_id === U.panitia[0] && !(await db.query(`select 1 from user_roles where email = 't1@x.id'`)).rows.length, "pembuat acara tidak bisa memberi peran");

@@ -1183,6 +1183,25 @@ begin
   perform log_audit('ubah_acara', p_event::text, p_patch);
 end $$;
 
+-- Ganti kode undangan: kode lama langsung mati. Dicatat di log tanpa memuat kodenya.
+create or replace function rotate_code(p_event uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_try int := 0;
+begin
+  perform assert_owner(p_event);
+  loop
+    begin
+      v_code := gen_code();
+      update events set join_code = v_code where id = p_event;
+      perform log_audit('ganti_kode', p_event::text);
+      return v_code;
+    exception when unique_violation then
+      v_try := v_try + 1;
+      if v_try > 5 then raise; end if;
+    end;
+  end loop;
+end $$;
+
 -- Pasang/hapus sampul. Mengembalikan path lama supaya file lama dibersihkan.
 create or replace function set_cover(p_event uuid, p_path text) returns text
 language plpgsql security definer set search_path = public as $$

@@ -555,15 +555,27 @@ export async function renderPanel(root, status, { reload, home }) {
     if (
       !(await confirmDialog({
         title: "Ganti kode undangan?",
-        text: "Link dan QR lama tidak bisa dipakai lagi. Peserta yang sudah masuk tetap aman.",
+        text: status.slug
+          ? `Kode ${status.join_code} langsung mati. Tautan khusus ${location.host}/${status.slug} dan QR-nya tetap berfungsi; bila tautan itu yang bocor, ganti juga di Pengaturan. Peserta yang sudah masuk tetap aman.`
+          : `Kode ${status.join_code}, link, dan QR lama langsung mati dan tidak bisa dikembalikan. Peserta yang sudah masuk tetap aman.`,
         ok: "Ganti kode",
       }))
     )
       return;
     try {
-      await rpc("rotate_code", { p_event: status.event_id });
-      toast("Kode diganti.");
+      const code = await rpc("rotate_code", { p_event: status.event_id });
+      const fresh = { ...status, join_code: code };
       reload();
+      // Kartu tercetak memuat kode lama: ingatkan dan tawarkan kartu barunya
+      if (
+        await confirmDialog({
+          title: `Kode baru: ${code}`,
+          text: `Kartu QR yang sudah dicetak ${status.slug ? "masih bisa di-scan, tetapi kode yang tertulis di sana sudah salah" : "tidak berlaku lagi"}. Cetak ulang kartunya, bagikan link baru ke tamu yang belum masuk, dan muat ulang Mode layar.`,
+          ok: "Unduh kartu baru",
+          cancel: "Nanti",
+        })
+      )
+        await downloadQrCard(cardData(fresh));
     } catch (e) {
       toast(friendly(e));
     }
