@@ -446,7 +446,8 @@ html.dark .tile img { background: #1a2233; }
 .member-card { padding: .75rem .875rem; gap: .75rem; }
 .mc-avatar { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; background: var(--grape-soft); color: var(--grape-text); display: grid; place-items: center; font-weight: 800; }
 .mc-row { display: flex; align-items: center; gap: .4rem; font-size: .9rem; }
-.mc-row .linklike { font-weight: 800; text-decoration: none; padding: 0; }
+.mc-row .linklike { font-weight: 800; text-decoration: none; padding: 0; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.mc-row .tag { flex-shrink: 0; }
 .mc-used { margin-left: auto; color: var(--muted); font-size: .85rem; }
 .mc-menu { width: 36px; height: 36px; flex: none; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; border-radius: 50%; cursor: pointer; }
 

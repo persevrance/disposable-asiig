@@ -231,6 +231,15 @@ export async function renderPanel(root, status, { reload, home }) {
             <option value="pending">Ada yang belum terunggah</option>
           </select>
         </div>
+        ${
+          // Hanya superadmin: tunjuk orang yang belum menjadi peserta lewat email
+          status.is_admin
+            ? `<div class="creator-row">
+          ${status.creator_pending ? `<p class="hint">Pembuat acara: <b>${esc(status.creator_email)}</b> · menunggu login pertama</p>` : ""}
+          <button type="button" class="btn small" data-act="add-creator">Tambah pembuat acara lewat email</button>
+        </div>`
+            : ""
+        }
         <p class="hint member-count"></p>
         <div class="member-list"><p class="hint">Memuat…</p></div>
       </div>
@@ -246,12 +255,6 @@ export async function renderPanel(root, status, { reload, home }) {
           <label class="check"><input type="checkbox" name="allow_film_choice" ${status.allow_film_choice ? "checked" : ""}/> Tamu boleh memilih efek film sendiri</label>
           <label class="check"><input type="checkbox" name="hide_names" ${status.hide_names ? "checked" : ""}/> Sembunyikan nama pengunggah</label>
           <label>Ditampilkan sebagai penyelenggara <input name="host_name" maxlength="60" placeholder="Contoh: Panitia Wisuda" value="${esc(status.host_name || "")}" /></label>
-          ${
-            status.is_admin && status.creator_email
-              ? `<label>Email pembuat acara <input name="creator_email" type="email" inputmode="email" autocomplete="off" required value="${esc(status.creator_email)}" /></label>
-          <p class="hint">${status.creator_pending ? "Menunggu orang ini login pertama kali; setelah itu acara otomatis menjadi miliknya." : "Ganti untuk menyerahkan acara ini ke orang lain. Ia langsung menjadi pembuat acara dan bisa mengelola acara ini."}</p>`
-              : ""
-          }
           <label>Tautan khusus
             <span class="slug-field"><span>${esc(location.host)}/</span><input name="slug" maxlength="40" autocomplete="off" spellcheck="false" placeholder="wisuda2026" value="${esc(status.slug || "")}" /></span></label>
           <p class="hint">Huruf kecil, angka, dan tanda hubung (3–40). Kode ${esc(status.join_code || "")} tetap berlaku.</p>
@@ -676,9 +679,6 @@ export async function renderPanel(root, status, { reload, home }) {
         : null;
       patch.mirror_preview = triValue(f.mirror_preview.value);
       patch.mirror_photo = triValue(f.mirror_photo.value);
-      const creator = f.creator_email?.value.trim().toLowerCase();
-      if (creator && creator !== status.creator_email)
-        patch.creator_email = creator;
     }
     try {
       await rpc("set_event", { p_event: status.event_id, p_patch: patch });
@@ -698,6 +698,12 @@ export async function renderPanel(root, status, { reload, home }) {
 
   // --- peserta: kartu dengan bilah progres ---
   let members = [];
+  // Pemilik acara. creator_email hanya terisi untuk superadmin; pemilik mengenali dirinya sendiri.
+  const isCreator = (m) =>
+    status.is_admin
+      ? !status.creator_pending &&
+        (m.email || "").toLowerCase() === status.creator_email
+      : status.is_owner && m.user_id === status.me;
   const listBox = view.querySelector(".member-list");
   const searchBox = view.querySelector('[data-act="member-search"]');
   const sortBox = view.querySelector('[data-act="member-sort"]');
@@ -732,6 +738,7 @@ export async function renderPanel(root, status, { reload, home }) {
             <div class="mc-row"><button class="linklike" data-act="roll">${esc(m.name)}</button>
               ${m.blocked ? `<span class="tag bad">diblokir</span>` : ""}
               <span class="mc-used">${m.shots_used}/${status.max_shots}</span></div>
+            ${isCreator(m) ? `<div><span class="tag">Pembuat acara</span></div>` : ""}
             <div class="bar thin mint"><span style="width:${pct}%"></span></div>
             <small>${esc(m.email)}${m.pending ? ` · <b>${m.pending} belum terunggah</b>` : ""}</small>
           </div>
@@ -742,6 +749,14 @@ export async function renderPanel(root, status, { reload, home }) {
         n.querySelector('[data-act="menu"]').onclick = () =>
           actionSheet(m.name, [
             { label: "Lihat gulungan", run: () => showRoll(status, m) },
+            ...(status.is_admin && !m.blocked && !isCreator(m)
+              ? [
+                  {
+                    label: "Jadikan pembuat acara",
+                    run: () => makeCreator(m.email, m.name),
+                  },
+                ]
+              : []),
             ...(m.pending
               ? [
                   {
@@ -796,6 +811,56 @@ export async function renderPanel(root, status, { reload, home }) {
       listBox.textContent = friendly(e);
     }
   }
+  // Superadmin menyerahkan acara: peran dan akses langsung diberikan (set_event di server)
+  async function makeCreator(email, name = email) {
+    if (
+      !(await confirmDialog({
+        title: `Jadikan ${name} pembuat acara?`,
+        text: `${email} menjadi pemilik acara ini, menggantikan pembuat acara sebelumnya. Ia bisa mengelola acara ini dan membuat acara sendiri.`,
+        ok: "Jadikan pembuat acara",
+      }))
+    )
+      return;
+    try {
+      await rpc("set_event", {
+        p_event: status.event_id,
+        p_patch: { creator_email: email },
+      });
+      const now = (await rpc("my_status", { p_event: status.event_id }))[0];
+      toast(
+        now?.creator_pending
+          ? `Tersimpan. ${email} menjadi pembuat acara saat login pertama.`
+          : `${name} sekarang pembuat acara.`,
+        5000,
+      );
+      reload();
+    } catch (e) {
+      toast(friendly(e));
+    }
+  }
+  const addCreator = view.querySelector('[data-act="add-creator"]');
+  if (addCreator)
+    addCreator.onclick = () => {
+      const { box, close } = modal(`
+      <form class="dialog">
+        <h3>Tambah pembuat acara</h3>
+        <label>Email akun Google
+          <input name="email" type="email" inputmode="email" autocomplete="off" required placeholder="nama@email.com" autofocus /></label>
+        <p class="hint">Bila belum pernah login, acara diserahkan saat login pertama dengan email ini.</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" data-act="no">Batal</button>
+          <button class="btn primary">Lanjut</button>
+        </div>
+      </form>`);
+      const f = box.querySelector("form");
+      box.querySelector('[data-act="no"]').onclick = close;
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const email = f.elements.email.value.trim().toLowerCase();
+        close();
+        makeCreator(email);
+      };
+    };
   async function setBlocked(m, blocked) {
     if (
       blocked &&

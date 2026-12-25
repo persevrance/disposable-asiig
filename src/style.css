@@ -499,11 +499,12 @@ details code { display: block; margin-top: .3rem; white-space: pre-wrap; }
 .cover-preview img { width: 100%; height: 100%; object-fit: cover; }
 .member-tools { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .75rem; }
 .member-tools input { flex: 1; min-width: 160px; }
+.creator-row { display: grid; gap: .4rem; justify-items: start; margin-bottom: .5rem; }
 .member-list { display: grid; gap: .5rem; }
 @media (min-width: 960px) { .member-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .member-card { display: flex; gap: .75rem; align-items: center; background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: .6rem .6rem .6rem .9rem; }
 .member-card.blocked { opacity: .55; }
-.member-card .mc-main { flex: 1; min-width: 0; display: grid; gap: .25rem; }
+.member-card .mc-main { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
 .member-card .mc-main small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th { text-align: left; color: var(--muted); font-weight: 700; padding: .45rem; border-bottom: 1.5px solid var(--line); white-space: nowrap; }
