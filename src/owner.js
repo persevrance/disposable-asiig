@@ -1,7 +1,7 @@
 // Tab Panel: untuk pemilik acara dan superadmin
 import QRCode from "qrcode";
 import { zipSync } from "fflate";
-import { rpc, friendly } from "./supabase.js";
+import { rpc, friendly, supabase } from "./supabase.js";
 import {
   getUrls,
   thumbUrls,
@@ -749,14 +749,21 @@ export async function renderPanel(root, status, { reload, home }) {
         n.querySelector('[data-act="menu"]').onclick = () =>
           actionSheet(m.name, [
             { label: "Lihat gulungan", run: () => showRoll(status, m) },
-            ...(status.is_admin && !m.blocked && !isCreator(m)
+            ...(status.is_admin && isCreator(m)
               ? [
                   {
-                    label: "Jadikan pembuat acara",
-                    run: () => makeCreator(m.email, m.name),
+                    label: "Cabut sebagai pembuat acara",
+                    run: () => revokeCreator(m),
                   },
                 ]
-              : []),
+              : status.is_admin && !m.blocked
+                ? [
+                    {
+                      label: "Jadikan pembuat acara",
+                      run: () => makeCreator(m.email, m.name),
+                    },
+                  ]
+                : []),
             ...(m.pending
               ? [
                   {
@@ -833,6 +840,30 @@ export async function renderPanel(root, status, { reload, home }) {
           : `${name} sekarang pembuat acara.`,
         5000,
       );
+      reload();
+    } catch (e) {
+      toast(friendly(e));
+    }
+  }
+  // Mencabut = acara kembali ke superadmin yang menekan; orangnya tetap peserta
+  async function revokeCreator(m) {
+    if (
+      !(await confirmDialog({
+        title: `Cabut ${m.name} sebagai pembuat acara?`,
+        text: "Acara ini kembali menjadi milik Anda. Ia tetap menjadi peserta, tetapi tidak bisa mengelola acara ini lagi. Perannya untuk membuat acara sendiri tidak berubah.",
+        ok: "Cabut",
+      }))
+    )
+      return;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const email = data.session?.user?.email;
+      if (!email) throw new Error("BELUM_LOGIN");
+      await rpc("set_event", {
+        p_event: status.event_id,
+        p_patch: { creator_email: email },
+      });
+      toast(`${m.name} bukan lagi pembuat acara.`);
       reload();
     } catch (e) {
       toast(friendly(e));

@@ -1014,6 +1014,11 @@ ok((await db.query(`select count(*)::int n from photos`)).rows[0].n === 0, "dele
   ok(sp.is_owner && sp.can_manage && sp.pay_status === "paid", "acara berbayar: ditunjuk superadmin langsung bisa mengelola");
   ok((await as("admin", `select * from my_status($1)`, [p]))[0].can_manage, "superadmin bukan peserta tetap bisa mengakses");
 
+  // superadmin mencabut: acara kembali miliknya, orang lama tetap peserta tanpa akses pengelola
+  await as("admin", `select set_event($1, $2)`, [p, { creator_email: "admin@x.id" }]);
+  const sr = (await as("t2", `select * from my_status($1)`, [p]))[0];
+  ok(!sr.can_manage && !sr.is_owner && sr.is_member && (await row(p)).owner_id === U.admin[0], "dicabut: tetap peserta, tidak bisa mengelola");
+
   // bukan superadmin: mengisi creator_email tidak memindahkan acara atau memberi peran
   await as("panitia", `select set_event($1, $2)`, [a, { creator_email: "t1@x.id" }]);
   ok((await row(a)).owner_id === U.panitia[0] && !(await db.query(`select 1 from user_roles where email = 't1@x.id'`)).rows.length, "pembuat acara tidak bisa memberi peran");
