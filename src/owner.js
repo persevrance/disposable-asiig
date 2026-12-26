@@ -1,4 +1,5 @@
 // Tab Panel: untuk pemilik acara dan superadmin
+import { t, locale } from "./i18n.js";
 import QRCode from "qrcode";
 import { zipSync } from "fflate";
 import { rpc, friendly, supabase } from "./supabase.js";
@@ -153,7 +154,7 @@ export async function renderPanel(root, status, { reload, home }) {
           <span class="status-live${status.is_open ? " on" : ""}">${status.is_open ? "Terbuka · berlangsung" : endedBySchedule ? "Selesai sesuai jadwal" : "Ditutup"}</span>
           ${
             status.is_open && status.ends_at
-              ? `<small>Tutup otomatis ${esc(new Date(status.ends_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }))}</small>`
+              ? `<small>Tutup otomatis ${esc(new Date(status.ends_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }))}</small>`
               : when
                 ? `<small>${esc(when)}</small>`
                 : ""
@@ -519,7 +520,7 @@ export async function renderPanel(root, status, { reload, home }) {
       if (!st) return;
       const set = (k, v) => {
         view.querySelector(`[data-s="${k}"]`).textContent =
-          Number(v).toLocaleString("id-ID");
+          Number(v).toLocaleString(locale);
       };
       set("members", st.members);
       set("photos", st.photos);
@@ -1106,7 +1107,7 @@ export async function showRoll(status, member) {
     const ready = rows.filter((r) => r.status === "ready");
     const urls = await thumbUrls(ready.map((r) => r.thumb_path));
     const time = (iso) =>
-      new Date(iso).toLocaleTimeString("id-ID", {
+      new Date(iso).toLocaleTimeString(locale, {
         hour: "2-digit",
         minute: "2-digit",
       });

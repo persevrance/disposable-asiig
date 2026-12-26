@@ -1,6 +1,7 @@
 // Bahasa tampilan tamu: Indonesia (sumber) atau Inggris.
 // Teks ditulis dalam bahasa Indonesia dan dibungkus t("..."); kamus EN ada di i18n-en.js.
-// Variabel: t("Sisa {n} foto", { n: 3 }). Panel dan Dashboard tetap berbahasa Indonesia.
+// Variabel: t("Sisa {n} foto", { n: 3 }). Layar penyelenggara: i18n-dom.js.
+// Dashboard tetap berbahasa Indonesia.
 import EN from "./i18n-en.js";
 
 const KEY = "lang";

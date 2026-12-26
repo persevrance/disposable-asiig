@@ -1,6 +1,7 @@
 // Pembayaran acara lewat Midtrans Snap (layar desain "Ringkasan pembayaran", "Menunggu
 // pembayaran", "Tambah tamu"). Harga dihitung ulang server (price_quote / start_order);
 // token Snap dibuat Worker (/api/pay/checkout). Server Key tidak pernah sampai ke browser.
+import { t, locale } from "./i18n.js";
 import { supabase, rpc, friendly } from "./supabase.js";
 import { quote, rp, keepFee, shotsCap, rescheduleFee } from "./price.js";
 
@@ -299,7 +300,7 @@ export function mountPayment(host, ev, opts = {}) {
     const d = host.querySelector(".pay-deadline"); if (!d) return;
     const left = Math.max(0, new Date(order.expires_at) - Date.now());
     const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
-    d.textContent = `${new Date(order.expires_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} · sisa ${mm}:${String(ss).padStart(2, "0")}`;
+    d.textContent = `${new Date(order.expires_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })} · sisa ${mm}:${String(ss).padStart(2, "0")}`;
     d.classList.toggle("late", left === 0);
     const m = host.querySelector(".pay-method");
     if (m && order.payment_type) m.textContent = PAY_LABEL[order.payment_type] || order.payment_type;

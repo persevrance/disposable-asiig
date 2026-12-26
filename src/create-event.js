@@ -2,6 +2,7 @@
 // 1 jenis & nama, 2 waktu & buka album, 3 kamera, 4 tamu & privasi, 5 sampul & tautan,
 // lalu pembayaran (bila berbayar) dan layar "Acaramu sudah siap!".
 // Isian disimpan di sessionStorage supaya tidak hilang saat halaman dimuat ulang.
+import { t, locale } from "./i18n.js";
 import QRCode from "qrcode";
 import { rpc, friendly } from "./supabase.js";
 import { FILMS } from "./film.js";
@@ -34,8 +35,8 @@ const G_PRESETS = [5, 25, 50, 100, 200, 300];
 const R_PRESETS = [[12, "12"], [24, "24"], [27, "27 · klasik"], [36, "36"], [50, "50"]];
 
 const stampText = (iso) => { const d = iso ? new Date(iso) : new Date(); return `'${String(d.getFullYear()).slice(2)} ${String(d.getMonth() + 1).padStart(2, "0")} ${String(d.getDate()).padStart(2, "0")}`; };
-const hhmm = (iso) => new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-const dayMon = (iso) => new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+const hhmm = (iso) => new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+const dayMon = (iso) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
 const slugify = (s) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
 
 export async function renderCreate(setView, { me } = {}) {
@@ -495,7 +496,7 @@ export async function renderCreate(setView, { me } = {}) {
           <small class="hint">Kode cadangan <b>${esc(st.join_code)}</b></small>
         </div>
         <div class="cr-share">
-          <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Yuk ikut memotret di ${st.name}! Buka ${link}`)}">${ICON.chat} Kirim ke WhatsApp</a>
+          <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(t("Yuk ikut memotret di {n}! Buka {link}", { n: st.name, link }))}">${ICON.chat} Kirim ke WhatsApp</a>
           <button type="button" class="btn" data-act="card">${ICON.printer} Cetak kartu QR</button>
         </div>
         <div class="cr-actions">

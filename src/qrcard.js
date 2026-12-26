@@ -1,5 +1,6 @@
 // Kartu QR siap cetak untuk meja tamu: sampul, nama acara, jadwal, QR, kode, dan
 // tiga langkah singkat. Ukuran A6 tegak pada 300 dpi (1240 × 1748 px).
+import { t } from "./i18n.js";
 import QRCode from "qrcode";
 import { download, safeName, fmtRange, toast, drawWordmark, wordmarkWidth } from "./ui.js";
 
@@ -113,7 +114,7 @@ async function draw(ev, withCover) {
   // Ajakan + nama acara + jadwal
   ctx.font = `800 ${13 * s}px ${BODY}`; ctx.fillStyle = C.coral;
   y += 13 * s;
-  spaced(ctx, "IKUT MEMOTRET YUK!", W / 2, y, 0.8 * s);
+  spaced(ctx, t("IKUT MEMOTRET YUK!"), W / 2, y, 0.8 * s);
   ctx.font = `600 ${28 * s}px ${DISPLAY}`; ctx.fillStyle = C.ink;
   const nameLines = wrap(ctx, ev.name, W - 64 * s, 2);
   y += 6 * s;
@@ -149,7 +150,7 @@ async function draw(ev, withCover) {
   spaced(ctx, ev.code, W / 2, y, 0.2 * 26 * s);
 
   // Tiga langkah, rata bawah di atas kaki kartu
-  const steps = [["1", "Scan QR"], ["2", "Login Google"], ["3", `${ev.maxShots} potretan untukmu`]];
+  const steps = [["1", "Scan QR"], ["2", t("Login Google")], ["3", t("{n} potretan untukmu", { n: ev.maxShots })]];
   const colW = (W - 64 * s) / 3;
   steps.forEach(([n, t], i) => {
     const cx = 32 * s + colW * i + colW / 2;

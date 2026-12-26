@@ -609,4 +609,9 @@ export default {
   "Kode {k} tidak ditemukan. Cek lagi hurufnya, atau minta kode baru ke penyelenggara.": "Code {k} wasn't found. Check the letters, or ask the host for a new code.",
   "Izin kamera ditolak. Buka pengaturan situs di browser, izinkan Kamera, lalu muat ulang halaman.": "Camera access is blocked. Open the site settings in your browser, allow Camera, then reload the page.",
   "Izin kamera ditolak. Ketuk ikon di kiri alamat situs -> Izin -> Kamera -> Izinkan, lalu muat ulang halaman.": "Camera access is blocked. Tap the icon left of the site address -> Permissions -> Camera -> Allow, then reload the page.",
+  "Yuk ikut memotret di {n}! Buka {link}": "Come take photos at {n}! Open {link}",
+  "IKUT MEMOTRET YUK!": "COME TAKE PHOTOS!",
+  "Login Google": "Sign in with Google",
+  "Kembali ke beranda": "Back to home",
+  "Selalu tampil di kolase": "Always shown on the collage",
 };

@@ -22,7 +22,7 @@ import { renderPricing } from "./pricing-page.js";
 import { renderCreate } from "./create-event.js";
 import { themeSwitch, bindThemeSwitch } from "./theme.js";
 import { myCreatorRequest, openCreatorRequest, requestStatusCard } from "./creator-request.js";
-import { t, langSwitch, bindLangSwitch } from "./i18n.js";
+import { t, lang, langSwitch, bindLangSwitch } from "./i18n.js";
 
 const app = document.getElementById("app");
 let cleanup = () => {};
@@ -573,4 +573,6 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
 
-boot();
+// Layar penyelenggara diterjemahkan lewat kamus terpisah, dimuat hanya untuk pengguna Inggris
+const ready = lang === "en" ? import("./i18n-dom.js").then((m) => m.startDomTranslation()).catch(() => {}) : Promise.resolve();
+ready.then(boot);
