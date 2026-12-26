@@ -289,8 +289,8 @@ export async function renderPanel(root, status, { reload, home }) {
           </fieldset>
           <details class="advanced">
             <summary>Pengaturan lanjutan</summary>
-            <label class="check"><input type="checkbox" name="reveal" ${status.reveal_at ? "checked" : ""}/> Mode cuci film: semua foto tampil bersamaan pada</label>
-            <input type="datetime-local" name="reveal_at" aria-label="Waktu cuci film" value="${toLocalInput(status.reveal_at)}" />
+            <label class="check"><input type="checkbox" name="reveal" ${status.reveal_at ? "checked" : ""}/> Mode cuci film: semua foto tampil bersamaan pada waktu tertentu</label>
+            <input type="datetime-local" name="reveal_at" aria-label="Waktu cuci film" value="${toLocalInput(status.reveal_at)}" ${status.reveal_at ? "" : "hidden"} />
             ${
               // Tanggal hapus mengikuti jadwal selesai + masa simpan (server); diubah hanya lewat Upgrade acara
               status.purge_at
@@ -643,6 +643,11 @@ export async function renderPanel(root, status, { reload, home }) {
   // --- pengaturan ---
   foldOnPhone(view.querySelector(".collage-theme"));
   foldOnPhone(view.querySelector(".funnel-card"));
+  // Waktu cuci film hanya tampil bila modenya dinyalakan
+  form.elements.reveal.addEventListener("change", (e) => {
+    form.elements.reveal_at.hidden = !e.target.checked;
+    if (e.target.checked) form.elements.reveal_at.focus();
+  });
   const invitesBox = form.elements.invites;
   form.elements.invite_only.onchange = (e) => {
     invitesBox.hidden = !e.target.checked;

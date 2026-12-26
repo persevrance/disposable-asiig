@@ -120,6 +120,9 @@ export default async function ({ S, ok, phone, bodyText }) {
   ok(gr.keep_days > 30 && Number(gr.d) === gr.keep_days && Number(gr.n) === 0, `superadmin: terapkan tanpa bayar, tanggal hapus ikut (${gr.keep_days} hari)`);
   await boss.open(`#/e/${gift}/panel`); await boss.click(".subtabs [data-tab=pengaturan]"); await boss.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
   ok(await boss.locator('[name="purge_at"]').count() === 0 && /Foto dihapus otomatis/.test(await boss.innerText(".purge-note")), "Pengaturan: tanggal hapus hanya keterangan, tanpa isian");
+  const at = boss.locator('[name="reveal_at"]');
+  const off = await at.isVisible(); await boss.check('[name="reveal"]'); const on = await at.isVisible(); await boss.uncheck('[name="reveal"]');
+  ok(!off && on && !(await at.isVisible()), "Mode cuci film: isian waktu hanya tampil saat dinyalakan");
   if (process.env.SHOT) { await boss.locator(".purge-note").scrollIntoViewIfNeeded(); await boss.screenshot({ path: process.env.SHOT + "/purge.png" }); }
   ok(!(await pg.locator('[data-act="gift"]').count()) && !boss.errors.length, `pembuat acara tidak melihat tombol tanpa bayar ${boss.errors}`);
 
