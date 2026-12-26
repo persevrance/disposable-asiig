@@ -117,12 +117,13 @@ export function download(url, name) {
 
 // Dialog dasar; mengembalikan elemen kotak dan fungsi tutup.
 // Tutup dengan Esc atau ketuk di luar kotak; fokus kembali ke elemen sebelumnya.
-export function modal(inner, { wide = false, onClose } = {}) {
+// lock: dialog hanya tertutup lewat tombolnya, bukan sentuhan di luar (mis. saat membayar)
+export function modal(inner, { wide = false, lock = false, onClose } = {}) {
   const box = el(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card${wide ? " wide" : ""}"></div></div>`);
   box.firstElementChild.append(typeof inner === "string" ? el(inner) : inner);
   const before = document.activeElement;
   let closed = false;
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onKey = (e) => { if (e.key === "Escape" && !lock) close(); };
   function close() {
     if (closed) return;
     closed = true;
@@ -132,10 +133,27 @@ export function modal(inner, { wide = false, onClose } = {}) {
     before?.focus?.();
   }
   document.addEventListener("keydown", onKey);
-  box.onclick = (e) => { if (e.target === box) close(); };
+  box.onclick = (e) => { if (e.target === box && !lock) close(); };
   document.body.append(box);
   queueMicrotask(() => (box.querySelector("[autofocus]") || box.querySelector("button, input"))?.focus());
   return { box, close };
+}
+
+// Gambar ulang isi root tanpa kehilangan fokus, posisi gulir, dan bagian <details data-fold> yang terbuka
+export function keepPlace(root, draw) {
+  const a = document.activeElement;
+  let key = null;
+  if (a && root.contains(a)) {
+    key = a.id ? `#${CSS.escape(a.id)}` : [...a.attributes].filter((x) => /^data-|^name$/.test(x.name)).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join("") || null;
+  }
+  const folds = [...root.querySelectorAll("details[data-fold]")].map((d) => [d.dataset.fold, d.open]);
+  const box = root.closest(".modal-card"), y = window.scrollY, top = box?.scrollTop;
+  draw();
+  for (const [f, open] of folds) { const d = root.querySelector(`details[data-fold="${f}"]`); if (d) d.open = open; }
+  let to = key && root.querySelector(key);
+  if (to?.disabled) to = to.closest(".cr-stepper")?.querySelector("input");
+  to?.focus({ preventScroll: true });
+  if (box) box.scrollTop = top; else window.scrollTo(0, y);
 }
 
 // Pengganti confirm(): mengembalikan Promise<boolean>.

@@ -8,9 +8,8 @@ import { renderCamera } from "./camera-view.js";
 import { renderAlbum } from "./album.js";
 import { renderSlideshow } from "./slideshow.js";
 import "./install.js"; // tangkap prompt pasang aplikasi sedini mungkin
-import { renderPanel, deleteEventFiles } from "./owner.js";
+import { renderPanel } from "./owner.js";
 import { renderAdmin } from "./admin.js";
-import { mountPayment } from "./payment.js";
 import { renderGuestbook } from "./guestbook.js";
 import { openPrivacy } from "./privacy.js";
 import { coverUrl, setStorageBackend, clearThumbCache } from "./storage.js";
@@ -353,45 +352,6 @@ async function renderHome() {
   }
 }
 
-// ---------- Draf belum dibayar: wajib selesaikan pembayaran ----------
-function renderPayGate(status) {
-  const view = el(`
-    <main class="pay-gate">
-      <div class="pg-in">
-        <a class="round-btn ghost-round pg-back" href="#/" aria-label="${t("Kembali ke beranda")}">${ICON.back}</a>
-        <div class="pg-body">
-          <span class="pg-icon" aria-hidden="true">${ICON.lock}</span>
-          <h1>Selesaikan pembayaran dulu</h1>
-          <p><b>${esc(status.name)}</b> masih draf karena pembayarannya belum selesai, jadi acara ini belum bisa dibuka.</p>
-          <ul class="pg-list">
-            <li>${ICON.people}<span>Tamu belum bisa bergabung lewat QR atau kode undangan.</span></li>
-            <li>${ICON.camera}<span>Kamera, album, dan Panel acara terkunci sampai lunas.</span></li>
-            <li>${ICON.check}<span>Pengaturan acaramu aman tersimpan (${status.max_members} tamu × ${status.max_shots} potretan).</span></li>
-          </ul>
-          <div class="pg-actions">
-            <button type="button" class="btn primary" data-act="pay">Selesaikan pembayaran</button>
-            <button type="button" class="btn ghost" data-act="delete">Hapus draf</button>
-          </div>
-        </div>
-      </div>
-    </main>`);
-  setView(view);
-  view.querySelector('[data-act="pay"]').onclick = () => {
-    const host = el(`<div class="dialog pay-host"></div>`);
-    view.querySelector(".pg-body").replaceWith(host);
-    cleanup = mountPayment(host, status, { onPaid: () => { toast("Acara aktif. Selamat!"); route(); } }) || cleanup;
-  };
-  view.querySelector('[data-act="delete"]').onclick = async () => {
-    if (!(await confirmDialog({ title: "Hapus draf acara?", text: `“${status.name}” dan pengaturannya dihapus. Belum ada pembayaran yang tercatat lunas untuk draf ini.`, ok: "Hapus draf", danger: true }))) return;
-    try {
-      await deleteEventFiles(status.event_id, status.cover_path);
-      await rpc("delete_event", { p_event: status.event_id });
-      toast("Draf dihapus.");
-      location.hash = "#/";
-    } catch (e) { toast(friendly(e)); }
-  };
-}
-
 // ---------- Halaman acara dengan tab ----------
 async function renderEvent(eventId, tab) {
   let status;
@@ -407,9 +367,12 @@ async function renderEvent(eventId, tab) {
     return;
   }
   status.me = session.user.id;
-  // Draf belum dibayar: pemilik tidak bisa membuka acara, hanya halaman penyelesaian pembayaran.
+  // Draf belum dibayar: pemilik hanya bisa memeriksa, mengubah, dan membayar pesanannya.
   // Superadmin tetap bisa masuk (mis. untuk menandai lunas manual dari Panel).
-  if (status.pay_status === "draft" && !status.is_admin) return renderPayGate(status);
+  if (status.pay_status === "draft" && !status.is_admin) {
+    cleanup = await renderCreate(setView, { me: session.user, draft: status }) || cleanup;
+    return;
+  }
   if (tab === "layar") {
     if (!status.can_manage) { location.hash = `#/e/${eventId}/album`; return; }
     const box = el(`<main class="show-wrap"></main>`);
@@ -478,7 +441,7 @@ async function route() {
   if (pending) return renderJoin(pending);
   const back = takePendingHash();
   if (back && back !== location.hash) { location.hash = back; return; } // hashchange memanggil route lagi
-  if (/^#\/buat/.test(location.hash)) return renderCreate(setView, { me: session.user });
+  if (/^#\/buat/.test(location.hash)) { cleanup = await renderCreate(setView, { me: session.user }) || cleanup; return; }
   const a = location.hash.match(/^#\/admin(?:\/(\w+))?/);
   if (a) return renderAdmin(app, a[1] || "ringkasan", { setView, me: session.user });
   const m = location.hash.match(/^#\/e\/([0-9a-f-]{36})(?:\/(album|panel|layar|ucapan))?/);
