@@ -5,7 +5,7 @@ export default async function ({ S, ok, phone }) {
   const scan = async (pg, where) => {
     await pg.waitForTimeout(500);
     const rows = await pg.evaluate(() => {
-      const out = [], skip = ".status-name, .top-event, .cam-title h1, .gb-body, .gb-head b, .home-event b, .pay-event b, .mc-main small, .mc-row .linklike, .roll-head, .cr-phone b, .slug-field, code, .code, .link, #toast, style, script";
+      const out = [], skip = ".status-name, .top-event, .cam-title h1, .gb-body, .gb-head b, .home-event b, .pay-event b, .rv [data-raw], .mc-main small, .mc-row .linklike, .roll-head, .cr-phone b, .slug-field, code, .code, .link, #toast, style, script";
       const vis = (e) => e.offsetParent !== null || e.tagName === "OPTION";
       const w = document.createTreeWalker(document.body, 4);
       while (w.nextNode()) { const e = w.currentNode.parentElement, s = w.currentNode.data.trim(); if (s && e.tagName !== "TEXTAREA" && vis(e) && !e.closest(skip)) out.push(s); }
@@ -17,20 +17,24 @@ export default async function ({ S, ok, phone }) {
   const pg = await phone(2, { locale: "en-US" });
   await S.q(`update app_settings set payments_enabled = true`);
   const next = () => pg.click('[data-act="next"]');
-  await pg.open("#/buat"); await scan(pg, "langkah 1");
-  ok(/What are you celebrating/.test(await pg.innerText("body")), "buat acara berbahasa Inggris");
-  await pg.click('[data-type="nikahan"]'); await pg.fill('[name="name"]', "Garden Wedding"); await next(); await scan(pg, "langkah 2");
-  await pg.fill('[name="starts"]', "2027-05-01T10:00"); await pg.dispatchEvent('[name="starts"]', "change");
-  await pg.fill('[name="ends"]', "2027-05-02T20:00"); await pg.dispatchEvent('[name="ends"]', "change");
+  await pg.open("#/buat");
+  ok(/What's the event, and when\?/.test(await pg.innerText("body")), "buat acara berbahasa Inggris");
+  const unfold = async (where) => { await pg.evaluate(() => document.querySelectorAll("details[data-fold]").forEach((d) => (d.open = true))); await scan(pg, where); };
+  await unfold("langkah 1"); await next(); await scan(pg, "langkah 1 kosong");
+  await pg.click('[data-type="nikahan"]'); await pg.fill('[name="name"]', "Garden Wedding");
+  await pg.fill('[name="starts"]', "2027-05-01T10:00"); await pg.fill('[name="ends"]', "2027-05-02T20:00"); await unfold("langkah 1 isi");
+  await next(); await scan(pg, "langkah 2"); await pg.fill("#sz-shots", "20"); await pg.press("#sz-shots", "Tab"); await pg.fill("#sz-guests", "45"); await pg.press("#sz-guests", "Tab");
+  await pg.click('[data-act="lines"]'); await scan(pg, "saran dan rincian"); await pg.click('[data-keep="custom"]'); await scan(pg, "simpan custom");
+  await pg.click('[data-set="unlimited"][data-v="true"]'); await scan(pg, "unlimited"); await pg.click('[data-set="unlimited"][data-v="false"]');
+  await next(); await unfold("langkah 3");
   for (const m of ["delay", "time", "after", "instant"]) { await pg.click(`[data-set="open"][data-v="${m}"]`); await scan(pg, `album ${m}`); }
-  await pg.click('[data-keep="custom"]'); await scan(pg, "simpan custom");
-  await next(); await scan(pg, "langkah 3"); await next(); await scan(pg, "langkah 4");
-  await pg.click('[data-flip="unlimited"]'); await scan(pg, "unlimited"); await pg.click('[data-flip="unlimited"]');
-  await next(); await pg.waitForTimeout(700); await scan(pg, "langkah 5"); await next(); await pg.waitForTimeout(2500); await scan(pg, "pembayaran");
+  await next(); await pg.waitForSelector(".tb-num"); await unfold("periksa dan bayar");
   ok(/Payment method/.test(await pg.innerText("body")), "layar pembayaran berbahasa Inggris");
+  await pg.click('[data-act="pay"]'); await pg.waitForTimeout(1500);   // tanpa Worker: acara tersimpan sebagai draf
   await pg.open("#/"); await scan(pg, "beranda draf");
   const draft = (await S.q(`select id from events where name = 'Garden Wedding'`))[0].id;
   await pg.open(`#/e/${draft}`); await scan(pg, "draf");
+  await pg.click('[data-edit="2"]'); await scan(pg, "ubah draf");
 
   await pg.open(`#/e/${S.ev}/panel`);
   for (const t of ["undangan", "peserta", "pengaturan", "album"]) {
@@ -42,7 +46,7 @@ export default async function ({ S, ok, phone }) {
   await pg.click(".subtabs [data-tab=undangan]");
   await dialog(() => pg.click('[data-act="toggle-open"]'), "tutup acara");
   await dialog(() => pg.click('[data-act="rotate"]'), "ganti kode");
-  await dialog(() => pg.click('[data-act="upgrade"]'), "upgrade");
+  await pg.click('[data-act="upgrade"]'); await pg.waitForSelector(".upgrade"); await unfold("upgrade"); await pg.click(".pay-x"); await pg.waitForTimeout(1200);
   await pg.click(".subtabs [data-tab=peserta]"); await pg.waitForSelector(".member-card");
   await dialog(() => pg.click(".member-card >> nth=1 >> .mc-menu"), "menu peserta");
   await dialog(() => pg.click('.member-card >> nth=1 >> [data-act="roll"]'), "gulungan");
