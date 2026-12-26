@@ -13,7 +13,7 @@ const env = {
 };
 
 // Tiruan fetch: catat panggilan, jawab sesuai URL
-let calls = [];
+let calls = [], superseded = [];
 let midtransStatus = { order_id: "JPR-20261112-ABC123", transaction_status: "settlement", payment_type: "qris", gross_amount: "89100.00", status_code: "200" };
 let order = { id: "JPR-20261112-ABC123", event_id: "e1", kind: "new", guests: 50, shots: 24, amount: 89100, status: "pending", snap_token: null, window_min: 15, production: false, user_id: "secret" };
 globalThis.fetch = async (url, init = {}) => {
@@ -24,7 +24,11 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.endsWith("/rest/v1/rpc/start_order")) return j(order);
   if (url.endsWith("/rest/v1/rpc/order_status")) return j(order);
   if (url.endsWith("/rest/v1/rpc/set_order_snap")) return new Response(null, { status: 204 });  // seperti PostgREST untuk fungsi void
-  if (url.endsWith("/rest/v1/rpc/midtrans_notify")) { if (body.p_status === "settlement") order = { ...order, status: "paid" }; return j("paid"); }
+  if (url.endsWith("/rest/v1/rpc/midtrans_notify")) { if (body.p_status === "settlement") order = { ...order, status: "paid" }; return j(body.p_status === "expire" ? "expired" : "paid"); }
+  if (url.endsWith("/rest/v1/rpc/superseded_orders")) return j(superseded);
+  if (url.endsWith("/rest/v1/rpc/event_open_orders")) return j(superseded);
+  if (url.endsWith("/rest/v1/rpc/drop_order")) return new Response(null, { status: 204 });
+  if (/midtrans\.com\/v2\/.+\/expire$/.test(url)) return j({ status_code: "407", transaction_status: "expire", order_id: "JPR-LAMA" });
   if (url.endsWith("/auth/v1/user")) return j({ email: "host@x.id", user_metadata: { full_name: "Host" } });
   if (url === "https://app.sandbox.midtrans.com/snap/v1/transactions") return j({ token: "snap-tok", redirect_url: "https://pay/x" }, 201);
   if (url.startsWith("https://api.sandbox.midtrans.com/v2/")) return j(midtransStatus);
@@ -141,6 +145,37 @@ midtransStatus = { ...midtransStatus, transaction_status: "settlement" };
 calls = [];
 [s, b] = await call("/api/pay/status", { order_id: order.id }, { Authorization: "Bearer user-jwt" });
 ok(s === 200 && b.status === "paid" && calls.filter((c) => c.url.endsWith("/rpc/order_status")).length === 2, "manual status check settles order");
+
+// Ganti metode: pesanan lama dibatalkan di Midtrans; bila ternyata sudah lunas, tidak ada tagihan baru
+{
+  const auth = { Authorization: "Bearer user-jwt" };
+  const kept = order, st = midtransStatus;
+  superseded = ["JPR-LAMA"];
+  order = { ...order, status: "pending", snap_token: null };
+  midtransStatus = { ...st, order_id: "JPR-LAMA", transaction_status: "pending" };
+  calls = [];
+  [s, b] = await call("/api/pay/checkout", { event_id: "e1", method: "gopay" }, auth);
+  ok(calls.some((c) => c.url.endsWith("/v2/JPR-LAMA/expire") && c.init.method === "POST") && b.snap_token === "snap-tok", "pesanan lama dibatalkan di Midtrans, tagihan baru dibuat");
+  ok(calls.find((c) => c.url.endsWith("midtrans_notify"))?.body.p_status === "expire", "pembatalan dicatat");
+
+  midtransStatus = { ...midtransStatus, transaction_status: "settlement" };
+  calls = [];
+  [s, b] = await call("/api/pay/checkout", { event_id: "e1", method: "gopay" }, auth);
+  ok(b.status === "paid" && !calls.some((c) => c.url.includes("/snap/v1/")) && calls.some((c) => c.url.endsWith("drop_order")), "pesanan lama ternyata lunas: tidak ditagih lagi");
+
+  // Sebelum acara dihapus
+  [s, b] = await call("/api/pay/cancel", { event_id: "e1" }, auth);
+  ok(s === 409 && /PESANAN_SUDAH_LUNAS/.test(b.error), "batal sebelum hapus: berhenti bila sudah lunas");
+  midtransStatus = { ...midtransStatus, transaction_status: "pending" };
+  [s, b] = await call("/api/pay/cancel", { event_id: "e1" }, auth);
+  ok(s === 200 && b.closed === 1, "batal sebelum hapus: tagihan ditutup");
+  // Refund sebagian: nominalnya diteruskan
+  midtransStatus = { ...st, transaction_status: "partial_refund", refund_amount: "10000.00" };
+  calls = [];
+  await call("/api/pay/webhook", { order_id: order.id, status_code: "200", gross_amount: "89100.00", signature_key: sig(order.id, "200", "89100.00", "Mid-server-SIG") });
+  ok(calls.find((c) => c.url.endsWith("midtrans_notify")).body.p_refund === 10000, "nominal refund diteruskan ke database");
+  superseded = []; order = kept; midtransStatus = st;
+}
 
 // Belum dikonfigurasi
 [s, b] = await worker.fetch(req("/api/pay/checkout", {}, { Authorization: "Bearer x" }), { ...env, MIDTRANS_SERVER_KEY: "" }, {}).then(async (r) => [r.status, await r.json()]);

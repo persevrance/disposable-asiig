@@ -313,6 +313,14 @@ create table if not exists data_requests (
   reply      text
 );
 
+create table if not exists album_push (
+  event_id uuid not null references events(id) on delete cascade,
+  endpoint text not null,
+  ok       boolean not null,
+  tries    int not null default 0,
+  primary key (event_id, endpoint)
+);
+alter table album_push         enable row level security;
 alter table push_subscriptions enable row level security;
 alter table album_watch        enable row level security;
 alter table guestbook          enable row level security;
@@ -1313,6 +1321,8 @@ language plpgsql security definer set search_path = public as $$
 declare v_name text;
 begin
   perform assert_owner(p_event);
+  if exists (select 1 from orders o where o.event_id = p_event and o.status = 'pending' and o.snap_token is not null
+              and o.expires_at > now()) then raise exception 'ADA_PESANAN_MENUNGGU'; end if;
   select name into v_name from events where id = p_event;
   delete from events where id = p_event;
   perform log_audit('hapus_acara', p_event::text, jsonb_build_object('name', v_name));
@@ -1989,8 +1999,28 @@ language sql stable security definer set search_path = public as $$
     join album_watch w on w.event_id = e.id
     join push_subscriptions s on s.user_id = w.user_id
    where e.album_notified_at is null
-     and (not open_now(e) or (e.reveal_at is not null and now() >= e.reveal_at));
+     and (not open_now(e) or (e.reveal_at is not null and now() >= e.reveal_at))
+     and not exists (select 1 from album_push p where p.event_id = e.id and p.endpoint = s.endpoint and (p.ok or p.tries >= 5));
 $$;
+-- Catat hasil per penerima. Acara ditandai selesai hanya bila tidak ada lagi yang perlu dikirimi,
+-- jadi acara dengan ratusan penerima dilanjutkan di panggilan berikutnya tanpa mengulang.
+create or replace function mark_push_result(p_event uuid, p_ok text[], p_failed text[] default '{}') returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into album_push (event_id, endpoint, ok) select p_event, x, true from unnest(p_ok) x
+    on conflict (event_id, endpoint) do update set ok = true;
+  insert into album_push (event_id, endpoint, ok, tries) select p_event, x, false, 1 from unnest(p_failed) x
+    on conflict (event_id, endpoint) do update set tries = album_push.tries + 1;
+  if not exists (select 1 from due_album_notifications() d where d.event_id = p_event) then
+    update events set album_notified_at = now() where id = p_event;
+    delete from album_push where event_id = p_event;
+  end if;
+end $$;
+create or replace function push_due_count() returns int
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return (select count(*) from due_album_notifications()) + (select count(*) from due_waitlist_notifications());
+end $$;
 create or replace function mark_album_notified(p_events uuid[]) returns void
 language sql security definer set search_path = public as $$
   update events set album_notified_at = now() where id = any(p_events);
@@ -2784,6 +2814,13 @@ alter table orders
   add column if not exists keep_total int not null default 0 check (keep_total >= 0);
 -- Metode yang dipilih di layar Pembayaran; token Snap dibuat khusus untuk metode ini
 -- Jadwal selesai baru yang dibeli lewat pesanan ini (NULL = jadwal tidak diubah)
+-- issue: uang masuk yang perlu ditindak superadmin (biasanya refund). ganda = pesanan lain untuk
+-- acara yang sama sudah lunas setelah pesanan ini dibuat; acara_dihapus = acaranya sudah tidak ada.
+-- refunded_amount: dana yang sudah dikembalikan (sebagian atau penuh).
+alter table orders
+  add column if not exists issue text check (issue in ('ganda', 'acara_dihapus')),
+  add column if not exists refunded_amount int not null default 0 check (refunded_amount >= 0),
+  add column if not exists checked_at timestamptz;
 alter table orders
   add column if not exists ends_at timestamptz,
   add column if not exists reschedule_fee int not null default 0 check (reschedule_fee >= 0);
@@ -3061,9 +3098,15 @@ language plpgsql security definer set search_path = public as $$
 declare o orders%rowtype; e events%rowtype; s app_settings%rowtype;
 begin
   select * into o from orders where id = p_order for update;
-  if not found or o.status = 'paid' then return false; end if;
+  if not found or o.status in ('paid', 'refunded') then return false; end if;
   select * into s from app_settings;
   update orders set status = 'paid', paid_at = now(), updated_at = now(),
+                    issue = case
+                      when o.amount = 0 then null
+                      when o.event_id is null then 'acara_dihapus'
+                      when exists (select 1 from orders x where x.event_id = o.event_id and x.id <> o.id
+                                    and x.status = 'paid' and x.amount > 0 and x.issue is null and x.paid_at > o.created_at) then 'ganda'
+                    end,
                     payment_type = coalesce(p_type, payment_type)
    where id = p_order;
   if o.event_id is not null then
@@ -3241,8 +3284,10 @@ language sql security definer set search_path = public as $$
 $$;
 
 -- Edge Function midtrans-webhook (service role), setelah tanda tangan dan status dicek ke Midtrans
+drop function if exists midtrans_notify(text, text, text, text, numeric);
 create or replace function midtrans_notify(p_order text, p_status text, p_fraud text default null,
-                                           p_type text default null, p_gross numeric default null)
+                                           p_type text default null, p_gross numeric default null,
+                                           p_refund numeric default null)
 returns text
 language plpgsql security definer set search_path = public as $$
 declare o orders%rowtype;
@@ -3260,16 +3305,79 @@ begin
   elsif p_status in ('cancel', 'deny', 'failure') and o.status = 'pending' then
     update orders set status = 'failed' where id = p_order; return 'failed';
   elsif p_status in ('refund', 'partial_refund') and o.status = 'paid' then
-    update orders set status = 'refunded' where id = p_order;
-    insert into audit_log (actor_id, action, target, detail)
-    values (o.user_id, 'refund_acara', coalesce(o.event_id::text, o.event_name),
-            jsonb_build_object('order', o.id, 'amount', o.amount, 'name', o.event_name));
-    return 'refunded';
+    declare v_back int := least(o.amount, case when p_status = 'refund' then o.amount
+                                               else coalesce(round(p_refund)::int, o.refunded_amount) end);
+    begin
+      -- Refund sebagian: pesanan tetap lunas, hanya nominalnya yang berkurang. Acara tidak diubah
+      -- otomatis supaya foto tamu tidak terganggu; superadmin memutuskan dari Keuangan.
+      if v_back = o.refunded_amount and v_back < o.amount then return o.status; end if;
+      update orders set refunded_amount = v_back, issue = null,
+                        status = case when v_back >= o.amount then 'refunded' else 'paid' end where id = p_order;
+      insert into audit_log (actor_id, action, target, detail)
+      values (o.user_id, 'refund_acara', coalesce(o.event_id::text, o.event_name),
+              jsonb_build_object('order', o.id, 'amount', v_back, 'total', o.amount, 'name', o.event_name));
+      return case when v_back >= o.amount then 'refunded' else 'paid' end;
+    end;
   end if;
   return (select status from orders where id = p_order);
 end $$;
 
 -- Status pesanan untuk layar Menunggu pembayaran (pemilik acara)
+-- ----- Mencocokkan pesanan dengan Midtrans (dipanggil Worker) -----
+create or replace function order_unsettled(o orders) returns boolean
+language sql stable as $$
+  select o.snap_token is not null and o.status in ('pending', 'expired', 'failed')
+     and coalesce(o.midtrans_status, 'pending') in ('pending', 'authorize');
+$$;
+-- Pesanan yang nasibnya belum pasti selama 3 hari terakhir, bergiliran
+create or replace function orders_to_check(p_limit int default 8) returns table (id text, status text)
+language sql security definer set search_path = public as $$
+  update orders set status = 'expired', updated_at = now()
+   where orders.status = 'pending' and expires_at < now() - interval '10 minutes';
+  update orders u set checked_at = now()
+   where u.id in (select o.id from orders o
+                   where order_unsettled(o) and o.created_at > now() - interval '3 days'
+                     and coalesce(o.checked_at, o.created_at) < now() - interval '5 minutes'
+                   order by o.checked_at nulls first, o.created_at limit greatest(p_limit, 1))
+  returning u.id, u.status;
+$$;
+-- Pesanan lama acara ini yang masih mungkin dibayar, untuk dibatalkan di Midtrans saat ganti metode
+create or replace function superseded_orders(p_event uuid, p_keep text) returns setof text
+language sql stable security definer set search_path = public as $$
+  select o.id from orders o where o.event_id = p_event and o.id <> p_keep and order_unsettled(o)
+     and o.created_at > now() - interval '1 day' order by o.created_at desc limit 5;
+$$;
+-- Pesanan baru yang ternyata tidak diperlukan karena pesanan lama sudah lunas
+create or replace function drop_order(p_order text) returns void
+language sql security definer set search_path = public as $$
+  update orders set status = 'expired', midtrans_status = 'expire', updated_at = now() where id = p_order and status = 'pending';
+$$;
+-- Untuk pengelola acara: pesanan yang harus dibatalkan dulu sebelum acara dihapus
+create or replace function event_open_orders(p_event uuid) returns setof text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform assert_owner(p_event);
+  return query select o.id from orders o where o.event_id = p_event and order_unsettled(o) and o.created_at > now() - interval '1 day';
+end $$;
+
+create or replace function admin_order_done(p_order text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform assert_superadmin();
+  update orders set issue = null, updated_at = now() where id = p_order;
+  if not found then raise exception 'PESANAN_TIDAK_ADA'; end if;
+  perform log_audit('pesanan_selesai', p_order);
+end $$;
+-- Pesanan lama tanpa catatan mode: superadmin menandainya transaksi uji atau sungguhan
+create or replace function admin_order_mode(p_order text, p_production boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform assert_superadmin();
+  update orders set production = p_production, updated_at = now() where id = p_order;
+  if not found then raise exception 'PESANAN_TIDAK_ADA'; end if;
+  perform log_audit('mode_pesanan', p_order, jsonb_build_object('production', p_production));
+end $$;
+
 create or replace function order_status(p_order text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare o orders%rowtype;
@@ -3304,29 +3412,35 @@ begin
   perform assert_superadmin();
   return jsonb_build_object(
     'summary', (select jsonb_build_object(
-        'revenue_30d', coalesce(sum(amount - pay_fee) filter (where status = 'paid' and paid_at > now() - interval '30 days'), 0),
-        'revenue_today', coalesce(sum(amount - pay_fee) filter (where status = 'paid'
+        -- Pendapatan: hanya pesanan dari mode Midtrans yang aktif (uji tidak tercampur produksi), tanpa uang yang harus dikembalikan, dikurangi refund
+        'revenue_30d', coalesce(sum(net) filter (where counted and paid_at > now() - interval '30 days'), 0),
+        'revenue_today', coalesce(sum(net) filter (where counted
                            and paid_at >= date_trunc('day', now() at time zone 'Asia/Jakarta') at time zone 'Asia/Jakarta'), 0),
-        'revenue_total', coalesce(sum(amount - pay_fee) filter (where status = 'paid'), 0),
+        'revenue_total', coalesce(sum(net) filter (where counted), 0),
+        'issues', count(*) filter (where issue is not null),
+        'no_mode', count(*) filter (where counted and production is null and amount > 0),
+        'no_mode_sum', coalesce(sum(net) filter (where counted and production is null), 0),
         'paid_30d', count(*) filter (where status = 'paid' and paid_at > now() - interval '30 days'),
         'pending', count(*) filter (where status = 'pending' and expires_at > now()),
-        'refunded', coalesce(sum(amount) filter (where status = 'refunded'), 0),
+        'refunded', coalesce(sum(greatest(refunded_amount, case when status = 'refunded' then amount else 0 end)), 0),
         'fees_30d', coalesce(sum(pay_fee) filter (where status = 'paid' and paid_at > now() - interval '30 days'), 0),
         'drafts', (select count(*) from events where pay_status = 'draft'))
-      from orders),
+      from (select o.*, o.amount - o.pay_fee - o.refunded_amount as net,
+                   o.status = 'paid' and o.issue is null and coalesce(o.production, s.midtrans_production) = s.midtrans_production as counted
+              from orders o cross join app_settings s) o),
     'total', (select count(*) from orders o
-               where (coalesce(p_status, 'all') = 'all' or o.status = p_status)
+               where (coalesce(p_status, 'all') = 'all' or o.status = p_status or (p_status = 'issue' and o.issue is not null))
                  and (p_search is null or p_search = '' or o.id ilike '%' || p_search || '%'
                       or o.event_name ilike '%' || p_search || '%')),
     'rows', coalesce((select jsonb_agg(r) from (
         select o.id, o.event_id, o.event_name, o.kind, o.guests, o.shots, o.list_price, o.credit,
                o.unlimited, o.keep_days, o.keep_fee, o.extra_days, o.extra_day_fee,
-               o.promo_code, o.promo_discount, o.amount, o.pay_fee, o.pay_method, o.status, o.payment_type, o.midtrans_status,
+               o.promo_code, o.promo_discount, o.amount, o.pay_fee, o.pay_method, o.status, o.payment_type, o.midtrans_status, o.issue, o.refunded_amount, o.production,
                o.created_at, o.paid_at, o.expires_at, pr.name as user_name, u.email::text as user_email
           from orders o
           left join profiles pr on pr.id = o.user_id
           left join auth.users u on u.id = o.user_id
-         where (coalesce(p_status, 'all') = 'all' or o.status = p_status)
+         where (coalesce(p_status, 'all') = 'all' or o.status = p_status or (p_status = 'issue' and o.issue is not null))
            and (p_search is null or p_search = '' or o.id ilike '%' || p_search || '%'
                 or o.event_name ilike '%' || p_search || '%' or u.email ilike '%' || p_search || '%')
          order by o.created_at desc
@@ -3518,6 +3632,14 @@ language sql stable security definer set search_path = public as $$
   select join_code from events where slug = lower(trim(p_slug));
 $$;
 
+-- Aplikasi hanya membaca lewat fungsi yang memilih kolomnya (my_status, my_events, ...). Membaca
+-- baris acara langsung akan membocorkan kode undangan dan email pembuat acara, juga ke peserta
+-- yang sudah diblokir, jadi ditutup sepenuhnya.
+drop policy if exists "acara yang diikuti atau dimiliki" on events;
+drop policy if exists "keanggotaan sendiri" on event_members;
+drop policy if exists "profil sendiri" on profiles;
+revoke all on all tables in schema public from public, anon, authenticated;
+
 revoke execute on all functions in schema public from public, anon;
 
 -- Pembantu internal: hanya dipanggil dari dalam fungsi lain
@@ -3531,7 +3653,8 @@ revoke execute on function
   due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]), r2_migration_batch(int),
   capacity_meters(), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),
   apply_order_paid(text, text), set_order_snap(text, text, text),
-  midtrans_notify(text, text, text, text, numeric), promo_discount(text, int)
+  midtrans_notify(text, text, text, text, numeric, numeric), order_unsettled(orders), orders_to_check(int),
+  superseded_orders(uuid, text), drop_order(text), mark_push_result(uuid, text[], text[]), push_due_count(), promo_discount(text, int)
 from authenticated;
 
 grant execute on function
@@ -3571,6 +3694,7 @@ grant execute on function
   shots_cap(), keep_fee(int), reschedule_fee(timestamptz, timestamptz),
   event_extra_days(timestamptz, timestamptz), extra_day_fee(int),
   start_order(uuid, int, int, text, text, boolean, int, timestamptz), order_status(text), event_orders(uuid),
+  event_open_orders(uuid), admin_order_done(text), admin_order_mode(text, boolean),
   admin_orders(text, text, int, int), admin_promos(), admin_save_promo(jsonb),
   admin_set_pay_status(uuid, text), valid_slug(text), slug_available(text, uuid), resolve_slug(text)
 to authenticated;
@@ -3584,7 +3708,8 @@ do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]),
       r2_migration_batch(int), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),
-      set_order_snap(text, text, text), midtrans_notify(text, text, text, text, numeric),
+      set_order_snap(text, text, text), midtrans_notify(text, text, text, text, numeric, numeric),
+      orders_to_check(int), superseded_orders(uuid, text), drop_order(text), mark_push_result(uuid, text[], text[]), push_due_count(),
       apply_order_paid(text, text),
       job_report(text, boolean, jsonb), purge_due(int), purge_files(uuid, int), purge_finish(uuid, int),
       r2_forget(text[]) to service_role;
@@ -3692,22 +3817,31 @@ declare v_to text := user_email(new.user_id); a text;
           'unlimited', new.unlimited, 'keep_days', new.keep_days, 'payment_type', new.payment_type,
           'at', now());
 begin
-  if new.status = 'paid' then
+  if new.refunded_amount is distinct from old.refunded_amount or new.status = 'refunded' then
+    v_p := v_p || jsonb_build_object('amount', greatest(new.refunded_amount, case when new.status = 'refunded' then new.amount else 0 end),
+                                     'partial', new.status <> 'refunded');
+    perform queue_email('payment_refunded', v_to, 'urgent', 'refund:' || new.id || ':' || new.refunded_amount, v_p);
+    for a in select superadmin_emails() loop
+      perform queue_email('payment_refunded_admin', a, 'urgent', 'refund-admin:' || new.id || ':' || new.refunded_amount || ':' || a, v_p);
+    end loop;
+  elsif new.status = 'paid' and new.issue is not null then
+    -- Bayar ganda atau acaranya sudah dihapus: superadmin perlu mengembalikan dana
+    perform queue_email('payment_check', v_to, 'urgent', 'check:' || new.id, v_p || jsonb_build_object('issue', new.issue));
+    for a in select superadmin_emails() loop
+      perform queue_email('payment_check_admin', a, 'urgent', 'check-admin:' || new.id || ':' || a, v_p || jsonb_build_object('issue', new.issue));
+    end loop;
+  elsif new.status = 'paid' then
     perform queue_email('payment_paid', v_to, 'urgent', 'paid:' || new.id, v_p);
     for a in select superadmin_emails() loop
       perform queue_email('payment_paid_admin', a, 'daily', 'paid-admin:' || new.id || ':' || a, v_p);
-    end loop;
-  elsif new.status = 'refunded' then
-    perform queue_email('payment_refunded', v_to, 'urgent', 'refund:' || new.id, v_p);
-    for a in select superadmin_emails() loop
-      perform queue_email('payment_refunded_admin', a, 'urgent', 'refund-admin:' || new.id || ':' || a, v_p);
     end loop;
   end if;
   return null;
 end $$;
 drop trigger if exists email_orders on orders;
-create trigger email_orders after update of status on orders
-  for each row when (new.status is distinct from old.status and new.status in ('paid', 'refunded'))
+create trigger email_orders after update of status, refunded_amount on orders
+  for each row when ((new.status is distinct from old.status and new.status in ('paid', 'refunded'))
+                     or new.refunded_amount is distinct from old.refunded_amount)
   execute function trg_email_orders();
 
 -- Laporan foto: per jam ke pemilik acara, harian ke superadmin. Begitu foto disembunyikan

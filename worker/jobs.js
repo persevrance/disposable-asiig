@@ -5,6 +5,8 @@
 // Batas paket gratis: 50 permintaan keluar per jalan, jadi tiap tugas mengerjakan sedikit lalu
 // melanjutkan sisanya di jalan berikutnya.
 
+import { reconcile } from "./pay.js";
+
 const BUCKETS = ["photos", "covers", "voices"];
 const EVENTS_PER_RUN = 2;
 const FILES_PER_RUN = 300;
@@ -30,7 +32,23 @@ export async function service(env, h, fn, args = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-const JOBS = { hapus_acara: purgeEvents };
+const JOBS = {
+  cek_pembayaran: ({ env, h }) => reconcile(env, h),
+  notifikasi_album: notifyAlbums,
+  hapus_acara: purgeEvents,
+};
+
+// ---------- notifikasi album terbuka ----------
+// Pengirimnya Edge Function notify-album; dipanggil hanya bila ada yang perlu dikabari.
+async function notifyAlbums({ env, h, service }) {
+  const due = await service("push_due_count");
+  if (!due) return { due: 0 };
+  const res = await fetch(`${env.SUPABASE_URL}/functions/v1/notify-album`, {
+    method: "POST", headers: { ...h.serviceHeaders(env), "Content-Type": "application/json" }, body: "{}",
+  });
+  if (!res.ok) throw new Error(`notify-album: ${res.status} ${(await res.text()).slice(0, 150)}`);
+  return { due, ...(await res.json().catch(() => ({}))) };
+}
 
 // ---------- hapus acara yang lewat tanggal ----------
 // Urutannya tetap: semua file dulu (R2, foto lama, sampul, suara), baru baris acara. purge_finish

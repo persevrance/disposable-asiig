@@ -1,7 +1,7 @@
 // Edge Function: kirim notifikasi browser "album sudah terbuka" ke tamu yang memintanya.
 // Album dianggap terbuka penuh saat acara tertutup (sakelar atau jadwal selesai) atau waktu
-// cuci film lewat. Dipicu aplikasi (saat acara ditutup, dan sesekali saat aplikasi dibuka),
-// jadi tidak butuh jadwal server. Aman dipanggil berulang: tiap acara dikabari sekali.
+// cuci film lewat. Dipicu aplikasi saat acara ditutup dan jadwal Worker tiap 10 menit.
+// Aman dipanggil berulang: tiap penerima dikabari sekali per acara. Matikan "Verify JWT".
 //
 // Variabel lingkungan (Edge Functions -> Secrets):
 //   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY   dari: npx web-push generate-vapid-keys
@@ -29,12 +29,14 @@ Deno.serve(async (req) => {
   if (error) return json({ error: error.message }, 500);
   if (!rows?.length) return json({ sent: 0, waitlist });
 
-  const events = new Set<string>();
+  // Maks. 200 kiriman per panggilan. Hasil dicatat per penerima (mark_push_result), jadi panggilan
+  // berikutnya melanjutkan ke penerima yang belum dikabari, bukan mengulang dari awal.
+  const res = new Map<string, { ok: string[]; failed: string[] }>();
   const gone: string[] = [];
   let sent = 0;
-  // Maks. 200 kiriman per panggilan; sisanya pada panggilan berikutnya
   for (const r of rows.slice(0, 200)) {
-    events.add(r.event_id);
+    if (!res.has(r.event_id)) res.set(r.event_id, { ok: [], failed: [] });
+    const out = res.get(r.event_id)!;
     const payload = JSON.stringify({
       title: "Album sudah terbuka",
       body: `Semua foto ${r.event_name} sudah bisa dilihat. Album is now open.`,
@@ -43,16 +45,17 @@ Deno.serve(async (req) => {
     });
     try {
       await webpush.sendNotification({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, payload, { TTL: 86400 });
+      out.ok.push(r.endpoint);
       sent++;
     } catch (e) {
       const code = (e as { statusCode?: number })?.statusCode;
       if (code === 404 || code === 410) gone.push(r.endpoint);   // langganan sudah tidak berlaku
+      else out.failed.push(r.endpoint);                            // dicoba lagi, paling banyak 5 kali
     }
   }
-  const done = rows.length <= 200 ? [...events] : [...events].filter((id) => !rows.slice(200).some((r) => r.event_id === id));
-  if (done.length) await supa.rpc("mark_album_notified", { p_events: done });
   if (gone.length) await supa.rpc("drop_push", { p_endpoints: gone });
-  return json({ sent, events: done.length, removed: gone.length, waitlist });
+  for (const [event, x] of res) await supa.rpc("mark_push_result", { p_event: event, p_ok: x.ok, p_failed: x.failed });
+  return json({ sent, left: Math.max(0, rows.length - 200), removed: gone.length, waitlist });
 });
 
 // Daftar tunggu "Kabari saya": kirim sekali saat pembuatan acara dibuka lagi.

@@ -126,7 +126,7 @@ const KINDS: Record<string, {
     line: (p) => `${p.event_name}: ${rupiah(p.amount)} (${p.order})`,
     link: (p) => (p.event_id ? `/#/e/${p.event_id}/panel` : "/#/"),
     body: (p) => [
-      `Dana sebesar <b>${rupiah(p.amount)}</b> untuk acara <b>${esc(p.event_name)}</b> (pesanan ${esc(p.order)}) sudah dikembalikan.`,
+      `Dana sebesar <b>${rupiah(p.amount)}</b> untuk acara <b>${esc(p.event_name)}</b> (pesanan ${esc(p.order)}) sudah dikembalikan${p.partial ? " (sebagian)" : ""}.`,
       "Waktu dana tiba tergantung metode pembayaran yang dipakai.",
     ],
   },
@@ -135,7 +135,31 @@ const KINDS: Record<string, {
     section: "Refund",
     line: (p) => `${p.event_name}: ${rupiah(p.amount)} (${p.order})`,
     link: () => "/#/admin/acara",
-    body: (p) => [`Pesanan <b>${esc(p.order)}</b> untuk acara <b>${esc(p.event_name)}</b> berstatus refund (${rupiah(p.amount)}).`],
+    body: (p) => [`Pesanan <b>${esc(p.order)}</b> untuk acara <b>${esc(p.event_name)}</b> mendapat refund ${p.partial ? "sebagian" : "penuh"} (${rupiah(p.amount)}). Acaranya tidak diubah otomatis; sesuaikan dari Dashboard bila perlu.`],
+  },
+  payment_check: {
+    subject: (p) => `Pembayaran perlu dicek: ${p.event_name}`,
+    section: "Pembayaran perlu dicek",
+    line: (p) => `${p.event_name}: ${rupiah(p.amount)} (${p.order})`,
+    link: () => "/#/",
+    body: (p) => [
+      p.issue === "ganda"
+        ? `Kami menerima <b>dua pembayaran</b> untuk acara <b>${esc(p.event_name)}</b>. Pesanan ${esc(p.order)} sebesar <b>${rupiah(p.amount)}</b> tampaknya terbayar ganda.`
+        : `Pembayaran <b>${rupiah(p.amount)}</b> (pesanan ${esc(p.order)}) masuk setelah acara <b>${esc(p.event_name)}</b> dihapus.`,
+      "Tim kami sudah diberi tahu dan akan menghubungi Anda. Balas email ini bila ada pertanyaan.",
+    ],
+  },
+  payment_check_admin: {
+    subject: (p) => `${p.issue === "ganda" ? "Bayar ganda" : "Bayar untuk acara terhapus"}: ${p.event_name}`,
+    section: "Pembayaran perlu dicek",
+    line: (p) => `${p.event_name}: ${rupiah(p.amount)} (${p.order}), ${p.issue === "ganda" ? "bayar ganda" : "acara sudah dihapus"}`,
+    link: () => "/#/admin/keuangan",
+    body: (p) => [
+      p.issue === "ganda"
+        ? `Pesanan <b>${esc(p.order)}</b> (${rupiah(p.amount)}) lunas padahal pesanan lain untuk acara <b>${esc(p.event_name)}</b> sudah dibayar.`
+        : `Pesanan <b>${esc(p.order)}</b> (${rupiah(p.amount)}) lunas, tetapi acara <b>${esc(p.event_name)}</b> sudah dihapus.`,
+      "Kembalikan dananya di dasbor Midtrans, atau tandai selesai di Dashboard → Keuangan bila tidak perlu.",
+    ],
   },
   photo_report: {
     subject: (p) => `Laporan foto di ${p.event_name}`,

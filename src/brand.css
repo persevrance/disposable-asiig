@@ -1126,3 +1126,8 @@ html.dark .tile img { background: #1a2233; }
 .sw-koran { background: repeating-linear-gradient(0deg, #eee4cf 0 5px, #cfc3a8 5px 6px); border: 1.5px solid #1f1b16; border-top: 7px double #1f1b16; }
 .sw-kamera { background: radial-gradient(circle at 70% 55%, #0b0908 0 6px, #2c2724 6px 10px, #151210 10px 13px, transparent 13px), #3b3530; border: 1.5px solid #221e1b; }
 .sw-scrapbook { background: linear-gradient(35deg, transparent 60%, rgba(255, 134, 168, .85) 60% 78%, transparent 78%), #e3cfab; border: 2px dashed #6b5440; }
+
+/* Keuangan: tindakan pada pesanan */
+.o-acts { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+.fin-note { font-size: .875rem; line-height: 1.5; background: var(--sun-soft); }
+.fin-note p { margin: 0; }

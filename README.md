@@ -173,6 +173,16 @@ memuat nilai rahasia dan aman dijalankan ulang. Keadaan semua tugas tampil di Da
 -> **Tugas otomatis**. Tugas Worker yang tidak berhasil selama satu jam dikirim ke email superadmin.
 Edge Function lama `purge-events` tidak dipakai lagi dan boleh dihapus dari Supabase.
 
+### 8. Kejadian pembayaran khusus
+
+| Kejadian | Yang dilakukan sistem | Yang perlu dilakukan superadmin |
+|---|---|---|
+| Ganti metode atau ukuran | Pesanan lama dibatalkan di Midtrans. Bila ternyata sudah lunas, tidak ada tagihan baru | - |
+| Dua pesanan tetap terbayar | Pesanan yang lebih lama ditandai **Bayar ganda**, tidak dihitung sebagai pendapatan, email ke superadmin dan pembayar | Refund di dasbor Midtrans, atau Tandai selesai |
+| Lunas setelah acara dihapus | Ditandai **Acara sudah dihapus**, email dikirim | Sama seperti di atas |
+| Refund penuh atau sebagian | Nominal dicatat dan dikurangkan dari pendapatan. Acara tidak diubah otomatis | Tutup atau sesuaikan acara bila perlu |
+| Kabar Midtrans tidak sampai | Dicek ulang tiap 10 menit selama 3 hari | - |
+
 ## Uji di HP (daftar periksa)
 
 - [ ] Login Google di Android (Chrome) dan iPhone (Safari).

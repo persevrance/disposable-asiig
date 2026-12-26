@@ -83,11 +83,31 @@ console.log("URL stabil");
   ok(a[p(1)] && a[p(1)] === b[p(1)], "dua permintaan berturut-turut mendapat URL yang sama");
   const exp = Number(new URL(a[p(1)], "https://x").searchParams.get("e"));
   const left = exp - Date.now() / 1000;
-  ok(left >= 3 * 3600 - 5 && left <= 6 * 3600, "berlaku 3–6 jam");
+  ok(left >= 3600 - 5 && left <= 2 * 3600, "berlaku 1–2 jam");
   const res = await worker.fetch(new Request(`https://jepretin.test${a[p(1)]}`), env, { waitUntil() {} });
   ok(res.status === 200 && (await res.text()) === "AAA", "URL bertanda tangan bisa dibuka");
   const bad = await worker.fetch(new Request(`https://jepretin.test${a[p(1)].replace(/s=./, "s=0")}`), env, { waitUntil() {} });
   ok(bad.status === 403, "tanda tangan diubah: ditolak");
+}
+
+console.log("unggahan");
+{
+  const put = async (path, bytes) => {
+    const prev = globalThis.fetch;
+    let recorded = true;
+    globalThis.fetch = async (url) => (String(url).endsWith("can_upload") ? new Response("true") : new Response(null, { status: recorded === put.fail ? 500 : 201 }));
+    const res = await worker.fetch(new Request(`https://x.test/api/r2/o/${path}`, { method: "PUT", headers: { Authorization: "Bearer jwt" }, body: bytes }), env, {});
+    globalThis.fetch = prev;
+    return res.status;
+  };
+  env.PHOTOS.put = async (k, v) => files.set(k, v);
+  env.PHOTOS.delete = async (k) => files.delete(k);
+  const jpg = (n) => { const b = new Uint8Array(n); b.set([0xff, 0xd8, 0xff]); return b; };
+  ok(await put(p(50), jpg(2000)) === 200, "foto JPEG diterima");
+  ok(await put(p(51), new TextEncoder().encode("<html>bukan foto</html>")) === 415 && !files.has(p(51)), "file bukan foto ditolak");
+  ok(await put(p(52), jpg(1024 * 1024 + 1)) === 413 && await put(p(52, ""), jpg(1024 * 1024 + 1)) === 200, "thumbnail dibatasi 1 MB, foto penuh tidak");
+  put.fail = true;
+  ok(await put(p(53), jpg(2000)) === 502 && !files.has(p(53)), "gagal dicatat: file di R2 dibatalkan");
 }
 
 if (fails) { console.log(`\n${fails} tes gagal`); process.exit(1); }

@@ -1048,6 +1048,92 @@ ok((await db.query(`select count(*)::int n from photos`)).rows[0].n === 0, "dele
   await expectErr("c", `select * from superadmin_ids()`, [], "permission denied");
 }
 
+// Pembayaran ganda, refund, acara terhapus, dan pencocokan
+{
+  const q = async (s, p) => (await db.query(s, p)).rows;
+  const notify = async (o, st, gross, back = null) => (await q(`select midtrans_notify($1, $2, null, 'qris', $3, $4) r`, [o, st, gross, back]))[0].r;
+  const ord = async (id) => (await q(`select * from orders where id = $1`, [id]))[0];
+  const mail = async (k, id) => (await q(`select recipient from email_outbox where kind = $1 and payload->>'order' = $2`, [k, id])).length;
+  await db.exec(`update app_settings set payments_enabled = true, midtrans_production = true, email_enabled = true`);
+  await as("admin", `select set_creation_mode('open')`);
+  const baru = async (name) => { const id = (await as("admin", `select create_event($1, 24, 100) id`, [name]))[0].id; await as("admin", `select admin_set_pay_status($1, 'draft')`, [id]); return id; };
+  const order = async (ev, method) => { const o = (await as("admin", `select start_order($1, 100, 24, null, $2) o`, [ev, method]))[0].o; await q(`select set_order_snap($1, 'tok', 'u')`, [o.id]); return o; };
+  const total = async () => (await as("admin", `select admin_orders() r`))[0].r.summary;
+
+  const e1 = await baru("Ganda");
+  const a = await order(e1, "qris"), b = await order(e1, "gopay");
+  ok((await q(`select * from superseded_orders($1, $2) x`, [e1, b.id])).map((r) => r.x).join() === a.id, "ganti metode: pesanan lama ditandai untuk dibatalkan di Midtrans");
+  const sebelum = (await total()).revenue_total;
+  await notify(b.id, "settlement", b.amount);
+  await notify(a.id, "settlement", a.amount);
+  ok((await ord(b.id)).issue === null && (await ord(a.id)).issue === "ganda", "bayar ganda ditandai pada pesanan yang lebih lama");
+  let s = await total();
+  ok(s.issues === 1 && s.revenue_total - sebelum === b.amount - (await ord(b.id)).pay_fee, "uang ganda tidak dihitung sebagai pendapatan");
+  ok(await mail("payment_check_admin", a.id) >= 1 && await mail("payment_check", a.id) === 1 && await mail("payment_paid", a.id) === 0, "superadmin dan pembayar dikabari");
+  ok((await as("admin", `select admin_orders('issue') r`))[0].r.rows.map((r) => r.id).join() === a.id, "saringan Perlu ditindak");
+  ok(await notify(a.id, "refund", a.amount, a.amount) === "refunded" && (await ord(a.id)).issue === null, "refund penuh menyelesaikan masalah");
+  await notify(a.id, "settlement", a.amount);
+  ok((await ord(a.id)).status === "refunded", "kabar lunas yang terlambat tidak menghidupkan pesanan yang sudah direfund");
+
+  ok(await notify(b.id, "partial_refund", b.amount, 10000) === "paid" && (await ord(b.id)).refunded_amount === 10000, "refund sebagian: pesanan tetap lunas");
+  ok((await total()).revenue_total === s.revenue_total - 10000, "pendapatan berkurang sebesar yang dikembalikan");
+  await notify(b.id, "partial_refund", b.amount, 10000);
+  ok(await mail("payment_refunded", b.id) === 1, "refund yang sama tidak dikabari dua kali");
+
+  // Acara dihapus selama masih ada tagihan
+  const e2 = await baru("Hapus");
+  const c = await order(e2, "qris");
+  await expectErr("admin", `select delete_event($1)`, [e2], "ADA_PESANAN_MENUNGGU");
+  await expectErr("t1", `select * from event_open_orders($1)`, [e2], "BUKAN_PEMILIK");
+  ok(await notify(c.id, "expire", null) === "expired", "tagihan dibatalkan");
+  await as("admin", `select delete_event($1)`, [e2]);
+  await notify(c.id, "settlement", c.amount);
+  ok((await ord(c.id)).issue === "acara_dihapus", "lunas setelah acara dihapus: ditandai");
+  await expectErr("panitia", `select admin_order_done($1)`, [c.id], "BUKAN_SUPERADMIN");
+  await as("admin", `select admin_order_done($1)`, [c.id]);
+  ok((await ord(c.id)).issue === null, "superadmin menandai selesai");
+
+  // Pencocokan berkala
+  const e3 = await baru("Cocok");
+  const d = await order(e3, "qris");
+  await q(`update orders set created_at = now() - interval '20 minutes', expires_at = now() - interval '11 minutes' where id = $1`, [d.id]);
+  const due = await q(`select * from orders_to_check()`);
+  ok(due.some((r) => r.id === d.id && r.status === "expired"), "pesanan tertunda dicek lagi walau sudah lewat waktu");
+  ok(!(await q(`select * from orders_to_check()`)).some((r) => r.id === d.id), "tidak dicek dua kali berturut-turut");
+  await notify(d.id, "settlement", d.amount);
+  ok((await q(`select pay_status from events where id = $1`, [e3]))[0].pay_status === "paid", "kabar yang terlewat tetap mengaktifkan acara");
+
+  // Mode uji tidak tercampur
+  await q(`update orders set production = null where id = $1`, [d.id]);
+  s = await total();
+  ok(s.no_mode === 1, "pesanan tanpa catatan mode dihitung terpisah");
+  await as("admin", `select admin_order_mode($1, false)`, [d.id]);
+  ok((await total()).revenue_total === s.revenue_total - (d.amount - d.pay_fee), "ditandai transaksi uji: keluar dari pendapatan");
+}
+
+// Notifikasi album: tiap penerima sekali, dilanjutkan bila terputus
+{
+  const e = (await as("admin", `select create_event('Ramai', 3, 500) id`))[0].id;
+  await db.query(`insert into album_watch (event_id, user_id) values ($1, $2)`, [e, U.t1[0]]);
+  await db.query(`insert into push_subscriptions (endpoint, user_id, p256dh, auth) select 'https://push/' || g, $1, 'k', 'a' from generate_series(1, 250) g`, [U.t1[0]]);
+  await db.query(`update events set is_open = false where id = $1`, [e]);
+  const due = async () => (await db.query(`select endpoint from due_album_notifications() where event_id = $1`, [e])).rows.map((r) => r.endpoint);
+  const seen = new Map();
+  for (let i = 0; i < 9; i++) {
+    const now = (await due()).slice(0, 200);
+    if (!now.length) break;
+    now.forEach((x) => seen.set(x, (seen.get(x) || 0) + 1));
+    const bad = now.filter((x) => x === "https://push/7");
+    await db.query(`select mark_push_result($1, $2, $3)`, [e, now.filter((x) => !bad.includes(x)), bad]);
+  }
+  ok(seen.size === 250 && [...seen].every(([k, n]) => (k === "https://push/7" ? n === 5 : n === 1)), "250 penerima: masing-masing sekali, yang gagal dicoba lima kali");
+  ok((await db.query(`select album_notified_at from events where id = $1`, [e])).rows[0].album_notified_at !== null, "acara ditandai selesai setelah semua dikabari");
+  await db.query(`delete from push_subscriptions`);
+}
+
+// Baris acara tidak bisa dibaca langsung oleh siapa pun (kode undangan, email pembuat acara)
+for (const t of ["events", "event_members", "profiles", "orders"]) await expectErr("t1", `select * from ${t}`, [], "permission denied");
+
 // Foto terlambat: dipotret sebelum acara tutup, tiba setelahnya (masa tenggang 48 jam)
 {
   const e1 = (await as("admin", `select create_event('Terlambat', 3, 5) id`))[0].id;

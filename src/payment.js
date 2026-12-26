@@ -63,6 +63,13 @@ async function payFetch(route, body) {
   return out;
 }
 
+// Sebelum acara dihapus: batalkan tagihan yang masih bisa dibayar, supaya tidak ada uang masuk
+// untuk acara yang sudah tidak ada. Gagal bila ternyata sudah lunas.
+export async function cancelOpenOrders(eventId) {
+  const open = await rpc("event_open_orders", { p_event: eventId }).catch(() => []); // database lama: lewati
+  if (open?.length) await payFetch("cancel", { event_id: eventId });
+}
+
 const PAY_LABEL = {
   qris: "QRIS", other_qris: "QRIS", gopay: "GoPay", shopeepay: "ShopeePay", bank_transfer: "Virtual account",
   echannel: "Mandiri Bill", credit_card: "Kartu kredit", cstore: "Gerai retail", akulaku: "Akulaku", tanpa_biaya: "Tanpa biaya",

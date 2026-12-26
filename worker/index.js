@@ -12,7 +12,7 @@
 // Rute:
 //   GET    /api/r2/health         status konfigurasi
 //   PUT    /api/r2/o/<path>       unggah foto (pemotret, jepretan masih pending)
-//   POST   /api/r2/sign           { paths } -> { path: url } URL bertanda tangan (berlaku 3-6 jam)
+//   POST   /api/r2/sign           { paths } -> { path: url } URL bertanda tangan (berlaku 1-2 jam)
 //   POST   /api/r2/thumbs         { paths } -> bundel maks. 60 thumbnail dalam satu respons
 //   GET    /api/r2/o/<path>?e&s   baca foto (URL bertanda tangan); foto lama diambil dari Supabase
 //   POST   /api/r2/delete         { paths } hapus (pengelola acara / superadmin)
@@ -24,10 +24,14 @@ import { payApi } from "./pay.js";
 import { runJobs, removeOrphans, removeStored } from "./jobs.js";
 
 const MAX_PHOTO = 15 * 1024 * 1024;
-// Masa berlaku URL dibulatkan ke jendela 3 jam: selama satu jendela, foto yang sama selalu
+// Versi kecil jauh di bawah batas ini; mencegah file besar disamarkan sebagai thumbnail
+const MAX_SIZE = { _t: 1024 * 1024, _m: 5 * 1024 * 1024 };
+const maxFor = (path) => MAX_SIZE[path.match(/(_m|_t)\.jpg$/)?.[1]] || MAX_PHOTO;
+// Masa berlaku URL dibulatkan ke jendela 1 jam: selama satu jendela, foto yang sama selalu
 // mendapat URL yang sama, jadi cache browser kena dan foto tidak diunduh ulang dari Worker/R2.
-// URL berlaku paling sedikit 3 jam (maks. 6 jam) sejak ditandatangani.
-const URL_WINDOW = 3 * 3600;
+// URL berlaku 1 sampai 2 jam. Lebih pendek = foto yang disembunyikan atau peserta yang diblokir
+// lebih cepat kehilangan akses; thumbnail album tidak terpengaruh (disimpan di HP per nama file).
+const URL_WINDOW = 3600;
 // Bundel thumbnail: satu request Worker untuk satu halaman ubin album, bukan satu per foto
 // (paket gratis Workers: 100rb request/hari). Klien menyimpan isinya di Cache Storage HP.
 const BUNDLE_MAX = 60;
@@ -57,7 +61,7 @@ export default {
   },
   // Tugas terjadwal (worker/jobs.js)
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runJobs(env, { serviceHeaders, rpc }));
+    ctx.waitUntil(runJobs(env, { serviceHeaders, rpc, fail }));
   },
 };
 
@@ -94,10 +98,12 @@ async function api(req, env, ctx, url) {
 async function putPhoto(req, env, path) {
   const jwt = bearer(req);
   const len = Number(req.headers.get("content-length") || 0);
-  if (len > MAX_PHOTO) fail(413, "FILE_TERLALU_BESAR");
+  if (len > maxFor(path)) fail(413, "FILE_TERLALU_BESAR");
   if (!(await rpc(env, jwt, "can_upload", { p_name: path }))) fail(403, "TIDAK_BOLEH_UNGGAH");
   const buf = await req.arrayBuffer();
-  if (!buf.byteLength || buf.byteLength > MAX_PHOTO) fail(413, "FILE_TERLALU_BESAR");
+  if (!buf.byteLength || buf.byteLength > maxFor(path)) fail(413, "FILE_TERLALU_BESAR");
+  const head = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
+  if (head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) fail(415, "BUKAN_FOTO"); // awal setiap file JPEG
   await env.PHOTOS.put(path, buf, { httpMetadata: { contentType: "image/jpeg" } });
   try { await record(env, [{ name: path, size: buf.byteLength }]); } catch (e) {
     await env.PHOTOS.delete(path); // tidak tercatat = tidak terhitung dan tidak terhapus: batalkan, HP mengirim ulang
@@ -150,7 +156,7 @@ async function getPhoto(req, env, ctx, url, path) {
   if (!timingSafeEqual(sig, await hmac(env, `${path}:${exp}`))) fail(403, "TANDA_TANGAN_SALAH");
   // Isi file tidak pernah berubah (nama file unik), jadi boleh disimpan browser sampai URL kedaluwarsa
   const maxAge = Math.max(0, exp - Math.floor(Date.now() / 1000));
-  const headers = { "Content-Type": "image/jpeg", "Cache-Control": `private, max-age=${maxAge}, immutable` };
+  const headers = { "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff", "Cache-Control": `private, max-age=${maxAge}, immutable` };
   const obj = await env.PHOTOS.get(path, { onlyIf: req.headers });
   if (obj) {
     headers.ETag = obj.httpEtag;

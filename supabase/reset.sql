@@ -20,7 +20,7 @@ drop policy if exists "suara: dengar"            on storage.objects;
 drop policy if exists "suara: hapus"             on storage.objects;
 
 drop view if exists stored_objects;
-drop table if exists job_runs, email_outbox, orders, promo_codes, creation_waitlist, creator_requests, data_requests, guestbook, album_watch, push_subscriptions, r2_objects,
+drop table if exists job_runs, album_push, email_outbox, orders, promo_codes, creation_waitlist, creator_requests, data_requests, guestbook, album_watch, push_subscriptions, r2_objects,
   photo_reports, favorites, client_errors, downloads, audit_log, user_roles, app_settings,
   photos, event_members, event_invites, events, event_creators, profiles cascade;
 
@@ -55,6 +55,8 @@ drop function if exists
   -- tugas otomatis
   job_report(text, boolean, jsonb), purge_due(int), purge_files(uuid, int), purge_finish(uuid, int), orphan_files(int),
   admin_orphans(int), r2_forget(text[]), db_cron_state(), admin_jobs(), jobs_watch(), late_grace(), stamp_event_closed(),
+  orders_to_check(int), superseded_orders(uuid, text), drop_order(text), event_open_orders(uuid), admin_order_done(text),
+  admin_order_mode(text, boolean), mark_push_result(uuid, text[], text[]), push_due_count(),
   -- fase 3
   open_now(events), owner_bytes(uuid), reserve_shot(uuid, uuid, text),
   get_album(uuid, timestamptz, int, text, uuid), album_owners(uuid), toggle_favorite(uuid),
@@ -86,7 +88,7 @@ drop function if exists
   price_quote_raw(int, int, boolean), price_quote(int, int, text, uuid, boolean, int),
   price_quote(int, int, text, uuid, boolean, int, timestamptz),
   start_order(uuid, int, int, text, text, boolean, int, timestamptz), reschedule_fee(timestamptz, timestamptz),
-  set_order_snap(text, text, text), midtrans_notify(text, text, text, text, numeric), order_status(text),
+  set_order_snap(text, text, text), midtrans_notify(text, text, text, text, numeric, numeric), order_status(text),
   event_orders(uuid), admin_orders(text, text, int, int), admin_promos(), admin_save_promo(jsonb),
   admin_set_pay_status(uuid, text),
   -- buat acara v2

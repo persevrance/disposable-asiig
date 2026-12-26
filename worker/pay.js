@@ -14,6 +14,7 @@
 //   POST /api/pay/checkout  { event_id, guests?, shots?, promo?, method?, unlimited?, keep_days?, ends_at? } -> pesanan + token Snap
 //                           method: qris | gopay | shopeepay | va (tanpa method: MIDTRANS_ENABLED_PAYMENTS)
 //   POST /api/pay/status    { order_id } -> status pesanan; cek ulang ke Midtrans bila masih tertunda
+//   POST /api/pay/cancel    { event_id } -> batalkan pesanan yang belum dibayar sebelum acara dihapus
 //   POST /api/pay/webhook   Payment Notification URL di dasbor Midtrans
 
 const isProd = (env) => String(env.MIDTRANS_PRODUCTION || "").toLowerCase() === "true";
@@ -45,6 +46,7 @@ export async function payApi(req, env, url, h) {
   const jwt = h.bearer(req);
   if (route === "checkout") return checkout(req, env, h, jwt, body);
   if (route === "status") return status(env, h, jwt, body);
+  if (route === "cancel") return cancel(env, h, jwt, body);
   h.fail(404, "RUTE_TIDAK_ADA");
 }
 
@@ -60,6 +62,15 @@ async function checkout(req, env, h, jwt, body) {
   });
   if (order.production !== isProd(env)) h.fail(500, "MODE_MIDTRANS_TIDAK_SAMA");
   if (order.status !== "pending" || order.snap_token) return h.json(publicOrder(order));
+
+  // Ganti metode/ukuran: pesanan lama dibatalkan di Midtrans supaya tidak bisa dibayar dua kali.
+  // Bila ternyata sudah lunas, pakai pembayaran itu dan jangan buat tagihan baru.
+  const old = scalars(await serviceRpc(env, h, "superseded_orders", { p_event: body.event_id, p_keep: order.id }), "superseded_orders");
+  for (const id of old) {
+    if ((await closeOrder(env, h, id)) !== "paid") continue;
+    await serviceRpc(env, h, "drop_order", { p_order: order.id });
+    return h.json(publicOrder(await h.rpc(env, jwt, "order_status", { p_order: id })));
+  }
 
   const user = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
     headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
@@ -111,6 +122,46 @@ async function status(env, h, jwt, body) {
   return h.json(publicOrder(order));
 }
 
+// ---------- batalkan pesanan yang belum dibayar ----------
+// Mengembalikan "paid" bila ternyata sudah lunas (statusnya sekaligus dicatat).
+export async function closeOrder(env, h, id) {
+  const st = await midtransStatus(env, id);
+  if (st && !["pending", "authorize"].includes(st.transaction_status)) return notify(env, h, st);
+  if (st) {
+    const res = await fetch(`${apiBase(env)}/v2/${encodeURIComponent(id)}/expire`, {
+      method: "POST", headers: { Authorization: basicAuth(env), Accept: "application/json" },
+    }).catch(() => null);
+    const out = await res?.json().catch(() => null);
+    if (!out || out.transaction_status !== "expire") {      // mungkin baru saja dibayar: baca sekali lagi
+      const now = await midtransStatus(env, id);
+      return now ? notify(env, h, now) : "pending";
+    }
+  }
+  // Tanpa transaksi di Midtrans: pembeli belum memilih cara bayar, cukup ditutup di database
+  return serviceRpc(env, h, "midtrans_notify", { p_order: id, p_status: "expire" });
+}
+
+async function cancel(env, h, jwt, body) {
+  if (!body.event_id) h.fail(400, "ACARA_TIDAK_ADA");
+  const ids = scalars(await h.rpc(env, jwt, "event_open_orders", { p_event: body.event_id }), "event_open_orders"); // hanya pengelola acara
+  for (const id of ids) if ((await closeOrder(env, h, id)) === "paid") h.fail(409, "PESANAN_SUDAH_LUNAS");
+  return h.json({ closed: ids.length });
+}
+
+// ---------- pencocokan berkala (worker/jobs.js) ----------
+export async function reconcile(env, h) {
+  if (!env.MIDTRANS_SERVER_KEY) return { skipped: "Midtrans belum diatur" };
+  const rows = await serviceRpc(env, h, "orders_to_check", { p_limit: 8 });
+  let paid = 0;
+  for (const o of rows || []) {
+    const st = await midtransStatus(env, o.id);
+    if (!st) continue;
+    const closed = o.status !== "pending" && ["pending", "authorize"].includes(st.transaction_status);
+    if ((closed ? await closeOrder(env, h, o.id) : await notify(env, h, st)) === "paid") paid++;
+  }
+  return { checked: (rows || []).length, paid };
+}
+
 // ---------- webhook: tanda tangan, lalu konfirmasi ke API status Midtrans ----------
 async function webhook(req, env, h) {
   const n = await req.json().catch(() => null);
@@ -138,6 +189,7 @@ async function notify(env, h, st) {
   return serviceRpc(env, h, "midtrans_notify", {
     p_order: st.order_id, p_status: st.transaction_status, p_fraud: st.fraud_status || null,
     p_type: st.payment_type || null, p_gross: st.gross_amount != null ? Number(st.gross_amount) : null,
+    p_refund: st.refund_amount != null ? Number(st.refund_amount) : null,
   });
 }
 
@@ -159,6 +211,9 @@ function publicOrder(o) {
     "promo_discount", "amount", "status", "unlimited", "keep_days", "keep_fee", "ends_at", "reschedule_fee", "extra_days", "extra_day_fee", "pay_fee", "production", "snap_token", "snap_url", "payment_type", "expires_at", "paid_at", "pay_status"];
   return Object.fromEntries(keep.filter((k) => k in o).map((k) => [k, o[k]]));
 }
+
+// Fungsi "returns setof text" bisa dijawab ["a"] atau [{fn: "a"}]
+const scalars = (rows, fn) => (Array.isArray(rows) ? rows : []).map((x) => (typeof x === "string" ? x : x?.[fn])).filter(Boolean);
 
 async function sha512(s) {
   const buf = await crypto.subtle.digest("SHA-512", new TextEncoder().encode(s));

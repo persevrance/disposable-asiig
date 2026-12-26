@@ -884,8 +884,9 @@ async function keuangan(body) {
     <div class="finance">
       <div class="stats">
         ${stat("Pendapatan hari ini", 0)}${stat("Pendapatan 30 hari", 0)}${stat("Total pendapatan", 0, "", "lead")}
-        ${stat("Pesanan menunggu", S.pending, "", S.pending ? "" : "m-hide")}${stat("Acara draf", S.drafts, "belum dibayar", S.drafts ? "" : "m-hide")}
+        ${S.issues ? stat("Perlu ditindak", S.issues, "bayar ganda / acara terhapus") : ""}${stat("Pesanan menunggu", S.pending, "", S.pending ? "" : "m-hide")}${stat("Acara draf", S.drafts, "belum dibayar", S.drafts ? "" : "m-hide")}
       </div>
+      ${S.no_mode && cfg.midtrans_production ? `<div class="card fin-note"><p>${rp(S.no_mode_sum)} dari total pendapatan berasal dari ${S.no_mode} pesanan lama tanpa catatan mode. Bila itu transaksi uji, buka Rincian pesanan lalu ketuk <b>Tandai transaksi uji</b>.</p></div>` : ""}
 
       <section class="card" aria-labelledby="h-mid">
         <h3 id="h-mid">Pembayaran Midtrans</h3>
@@ -1241,13 +1242,18 @@ async function keuangan(body) {
   function renderOrders(r) {
     tbody.innerHTML = r.rows.length ? r.rows.map((o) => {
       const [label, tone] = ORDER_STATUS[o.status] || [o.status, ""];
+      const issue = { ganda: "Bayar ganda", acara_dihapus: "Acara sudah dihapus" }[o.issue];
+      const live = cfg.midtrans_production && o.status === "paid" && o.amount;
+      const acts = [
+        ...(o.issue ? [`<button type="button" class="btn small" data-done="${esc(o.id)}">Tandai selesai</button>`] : []),
+        ...(live && o.production == null ? [`<button type="button" class="btn small" data-mode="${esc(o.id)}">Tandai transaksi uji</button>`] : [])].join(" ");
       return `<tr>
         <td class="o-extra" data-label="No. pesanan"><code>${esc(o.id)}</code><br><small class="hint">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
         <td class="o-event">${o.event_id ? `<a href="#/e/${o.event_id}/panel">${esc(o.event_name)}</a>` : esc(o.event_name)}<br><small class="hint">${esc(o.user_name || "")} ${esc(o.user_email || "")}</small></td>
         <td class="num o-extra" data-label="Tamu × roll">${o.kind === "upgrade" ? "+ " : ""}${o.unlimited ? "Unlimited" : `${o.guests} × ${o.shots}`}${o.keep_fee ? `<br><small class="hint">simpan ${o.keep_days} hari +${rp(o.keep_fee)}</small>` : ""}${o.extra_day_fee ? `<br><small class="hint">hari tambahan +${rp(o.extra_day_fee)}</small>` : ""}</td>
-        <td class="num o-amount"><b>${rp(o.amount)}</b>${o.pay_fee ? `<br><small class="hint">biaya layanan ${rp(o.pay_fee)}</small>` : ""}${o.promo_code ? `<br><small class="hint">${esc(o.promo_code)} −${rp(o.promo_discount)}</small>` : ""}${o.credit ? `<br><small class="hint">selisih dari ${rp(o.list_price)}</small>` : ""}</td>
-        <td class="o-extra" data-label="Metode">${esc(o.payment_type || "–")}</td>
-        <td class="o-status"><span class="tag ${tone}">${label}</span> <small class="hint m-more-inline">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
+        <td class="num o-amount"><b>${rp(o.amount)}</b>${o.pay_fee ? `<br><small class="hint">biaya layanan ${rp(o.pay_fee)}</small>` : ""}${o.promo_code ? `<br><small class="hint">${esc(o.promo_code)} −${rp(o.promo_discount)}</small>` : ""}${o.credit ? `<br><small class="hint">selisih dari ${rp(o.list_price)}</small>` : ""}${o.refunded_amount ? `<br><small class="hint">dikembalikan ${rp(o.refunded_amount)}</small>` : ""}</td>
+        <td class="o-extra" data-label="Metode">${esc(o.payment_type || "–")}${o.production === false ? ` <small class="hint">uji</small>` : ""}${acts ? `<div class="o-acts">${acts}</div>` : ""}</td>
+        <td class="o-status"><span class="tag ${tone}">${label}</span>${issue ? ` <span class="tag bad">${issue}</span>` : ""} <small class="hint m-more-inline">${esc(fmtDate(o.paid_at || o.created_at))}</small></td>
         <td class="m-more"><button type="button" class="linklike" data-more-order aria-expanded="false">Rincian</button></td>
       </tr>`;
     }).join("") : `<tr><td colspan="6" class="hint">Belum ada pesanan.</td></tr>`;
@@ -1256,6 +1262,14 @@ async function keuangan(body) {
       b.setAttribute("aria-expanded", String(open));
       b.textContent = open ? "Tutup" : "Rincian";
     }));
+    const act = (sel, fn, dlg) => tbody.querySelectorAll(sel).forEach((b) => (b.onclick = async () => {
+      if (!(await confirmDialog(dlg))) return;
+      try { await fn(b); toast("Tersimpan."); keuangan(body); } catch (e) { toast(friendly(e)); }
+    }));
+    act("[data-done]", (b) => rpc("admin_order_done", { p_order: b.dataset.done }),
+      { title: "Tandai selesai?", text: "Pakai ini bila dananya tidak perlu dikembalikan. Nominalnya lalu dihitung sebagai pendapatan. Bila dana dikembalikan lewat Midtrans, status berubah sendiri.", ok: "Tandai selesai" });
+    act("[data-mode]", (b) => rpc("admin_order_mode", { p_order: b.dataset.mode, p_production: false }),
+      { title: "Tandai transaksi uji?", text: "Pesanan ini dikeluarkan dari pendapatan. Acaranya tidak berubah.", ok: "Tandai uji" });
     view.querySelector(".order-pager").replaceChildren(pagerEl(Number(r.total), st.offset, (o) => { st.offset = o; loadOrders(); }));
   }
   // HP: pendapatan dan pesanan dulu; pengaturan pembayaran dan harga dilipat
@@ -1266,7 +1280,7 @@ async function keuangan(body) {
   view.querySelectorAll('[aria-labelledby="h-price"] > fieldset').forEach((s) => foldOnPhone(s));
   foldOnPhone(view.querySelector('[aria-labelledby="h-sim"]'));
   foldOnPhone(view.querySelector('[aria-labelledby="h-promo"]'), `${promos.length} kode`);
-  view.querySelector(".order-filter").append(chips([["all", "Semua"], ["paid", "Lunas"], ["pending", "Menunggu"], ["expired", "Kedaluwarsa"], ["failed", "Gagal"], ["refunded", "Dikembalikan"]],
+  view.querySelector(".order-filter").append(chips([["all", "Semua"], ["paid", "Lunas"], ["pending", "Menunggu"], ["expired", "Kedaluwarsa"], ["failed", "Gagal"], ["refunded", "Dikembalikan"], ...(S.issues ? [["issue", "Perlu ditindak"]] : [])],
     "all", (v) => { st.status = v; st.offset = 0; loadOrders().catch((e) => toast(friendly(e))); }, "Saring pesanan"));
   let qTimer = 0;
   view.querySelector('.finance input[type="search"]').oninput = (e) => {
@@ -1277,8 +1291,8 @@ async function keuangan(body) {
     try {
       const r = await rpc("admin_orders", { p_status: st.status, p_search: st.q || null, p_limit: 200, p_offset: 0 });
       downloadCsv(`pesanan-${new Date().toISOString().slice(0, 10)}.csv`,
-        ["No. pesanan", "Acara", "Email", "Jenis", "Tamu", "Roll", "Harga daftar", "Kredit", "Promo", "Potongan", "Nominal", "Biaya layanan", "Status", "Metode", "Dibuat", "Lunas"],
-        r.rows.map((o) => [o.id, o.event_name, o.user_email || "", o.kind, o.guests, o.shots, o.list_price, o.credit, o.promo_code || "", o.promo_discount, o.amount, o.pay_fee || 0, o.status, o.payment_type || "", o.created_at, o.paid_at || ""]));
+        ["No. pesanan", "Acara", "Email", "Jenis", "Tamu", "Roll", "Harga daftar", "Kredit", "Promo", "Potongan", "Nominal", "Biaya layanan", "Dikembalikan", "Status", "Perlu ditindak", "Mode", "Metode", "Dibuat", "Lunas"],
+        r.rows.map((o) => [o.id, o.event_name, o.user_email || "", o.kind, o.guests, o.shots, o.list_price, o.credit, o.promo_code || "", o.promo_discount, o.amount, o.pay_fee || 0, o.refunded_amount || 0, o.status, o.issue || "", o.production == null ? "" : o.production ? "produksi" : "uji", o.payment_type || "", o.created_at, o.paid_at || ""]));
     } catch (err) { toast(friendly(err)); }
   };
   renderOrders(fin);
@@ -2028,7 +2042,7 @@ const ACTIONS = {
   ubah_peran: "Mengubah peran", ubah_batas_acara: "Mengubah batas acara",
   ubah_pengaturan: "Mengubah pengaturan global", blokir_akun: "Memblokir akun", pulihkan_akun: "Memulihkan akun",
   ubah_batas_storage: "Mengubah kuota storage", moderasi: "Menindak laporan foto",
-  permintaan_data: "Memproses permintaan data",
+  permintaan_data: "Memproses permintaan data", pesanan_selesai: "Menandai pesanan selesai", mode_pesanan: "Mengubah mode pesanan",
 };
 const MODERATION = { hide: "menyembunyikan foto yang dilaporkan", block: "menyembunyikan foto dan memblokir pemotret", dismiss: "mengabaikan laporan foto" };
 const FIELDS = {

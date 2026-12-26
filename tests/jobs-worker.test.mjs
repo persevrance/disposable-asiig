@@ -45,6 +45,26 @@ console.log("hapus acara lewat tanggal");
   ok(await count(`audit_log where action = 'hapus_acara' and target = $1`, [S.ev]) === 1, "tercatat di log");
 }
 
+console.log("pembayaran dan notifikasi");
+{
+  await S.q(`update app_settings set payments_enabled = true`);
+  const e = (await S.call(2, `select create_event('Bayar', 24, 100) id`))[0].id;
+  const o = (await S.call(2, `select start_order($1, 100, 24, null, 'qris') o`, [e]))[0].o;
+  await S.q(`select set_order_snap($1, 'tok', 'u')`, [o.id]);
+  await S.q(`update orders set created_at = now() - interval '10 minutes' where id = $1`, [o.id]);
+  const real = globalThis.fetch;
+  globalThis.fetch = (u, i) => (String(u).includes("midtrans.com") ? Promise.resolve(Response.json({ order_id: o.id, transaction_status: "settlement", payment_type: "qris", gross_amount: `${o.amount}.00` })) : real(u, i));
+  const out = await tick({ ...env, MIDTRANS_SERVER_KEY: "k" });
+  globalThis.fetch = real;
+  ok(out.cek_pembayaran.paid === 1 && await count(`events where id = $1 and pay_status = 'paid'`, [e]) === 1, "kabar Midtrans terlewat: acara tetap aktif dalam 10 menit");
+  ok(S.hits.notify === 0 && out.notifikasi_album.due === 0, "tanpa penerima, fungsi notifikasi tidak dipanggil");
+  await S.q(`insert into album_watch (event_id, user_id) values ($1, $2)`, [e, uid(3)]);
+  await S.q(`insert into push_subscriptions (endpoint, user_id, p256dh, auth) values ('https://p/1', $1, 'k', 'a')`, [uid(3)]);
+  await S.q(`update events set is_open = false where id = $1`, [e]);
+  await tick();
+  ok(S.hits.notify === 1, "acara ditutup: notifikasi dikirim tanpa menunggu ada yang membuka aplikasi");
+}
+
 console.log("pemantauan tugas");
 {
   const jobs = async () => (await S.call(1, `select admin_jobs() j`))[0].j;

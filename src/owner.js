@@ -16,7 +16,7 @@ import { pingAlbum } from "./realtime.js";
 import { kickNotify } from "./push.js";
 import { FILMS } from "./film.js";
 import { ORNAMENTS } from "./collage-layouts.js";
-import { openPayment, openUpgrade, paymentsOn } from "./payment.js";
+import { openPayment, openUpgrade, paymentsOn, cancelOpenOrders } from "./payment.js";
 import { rp } from "./price.js";
 import { downloadQrCard, printQrCard } from "./qrcard.js";
 import { openCrop } from "./crop.js";
@@ -1064,6 +1064,7 @@ export async function renderPanel(root, status, { reload, home }) {
 
 // Hapus semua file acara (foto 3 ukuran + sampul) sebelum barisnya dihapus
 export async function deleteEventFiles(eventId, coverPath) {
+  await cancelOpenOrders(eventId);
   const rows = await rpc("owner_paths", { p_event: eventId });
   await removeFiles(
     rows.flatMap((r) =>

@@ -1,3 +1,13 @@
+# Header keamanan untuk semua halaman. Situs lain tidak boleh membingkai TitipPotret (clickjacking),
+# alamat acara tidak bocor lewat Referer, dan hanya halaman ini yang boleh memakai kamera/mikrofon.
+# Aturan skrip lengkap belum diwajibkan: popup Midtrans memuat skrip dari beberapa domain yang bisa berubah.
+/*
+  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=()
+
 # Header cache untuk static assets Cloudflare (Workers Assets membaca file ini dari dist/).
 # File di /assets/* memakai hash di namanya (hasil build Vite), jadi isinya tak pernah berubah:
 # simpan setahun di browser. File lain tetap dicek ulang (bawaan Cloudflare) supaya
