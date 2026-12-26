@@ -26,14 +26,15 @@ export function keepFee(cfg, days) {
 }
 
 // Biaya ubah jadwal selesai, sama dengan reschedule_fee() di database: tanggal (zona Asia/Jakarta)
-// bergeser N hari = N × per hari; hanya jam di hari yang sama = biaya tetap; sebelumnya tanpa jadwal = 1 hari.
+// diundur N hari = N × per hari; hanya jam di hari yang sama = biaya tetap; sebelumnya tanpa jadwal = 1 hari.
+// Dimajukan = gratis.
 const jktDay = (d) => Math.floor((new Date(d).getTime() + 7 * 3600e3) / 86400e3);
 export function rescheduleFee(cfg, oldEnd, newEnd) {
   if (!cfg.payments_enabled || !newEnd) return 0;
-  if (oldEnd && new Date(oldEnd).getTime() === new Date(newEnd).getTime()) return 0;
+  if (oldEnd && new Date(newEnd) <= new Date(oldEnd)) return 0;
   const perDay = cfg.reschedule_per_day ?? 3890, sameDay = cfg.reschedule_same_day ?? 1890;
   if (!oldEnd) return perDay;
-  const days = Math.abs(jktDay(newEnd) - jktDay(oldEnd));
+  const days = jktDay(newEnd) - jktDay(oldEnd);
   return days ? days * perDay : sameDay;
 }
 
@@ -66,5 +67,32 @@ export function tiers(cfg) {
   return (cfg.roll_tiers || []).map(([to, rate], i, a) => ({ from: i ? a[i - 1][0] + 1 : 1, to: Math.min(to, shotsCap(cfg)), rate }))
     .filter((t) => t.from <= shotsCap(cfg));
 }
+
+// Rincian lengkap satu pesanan, bentuknya sama dengan price_quote() di database (tanpa promo dan
+// biaya layanan). Dipakai semua layar yang menampilkan harga sebelum dibayar, supaya angkanya
+// tidak pernah berbeda dengan layar bayar; kesamaannya dites di tests/sql.test.mjs.
+// sel: { guests, shots, unlimited, keepDays, starts, ends, extraDays? }
+// ev:  acara yang sudah aktif (upgrade), dengan extra_days_paid dari price_quote()
+export function estimate(cfg, sel, ev = null) {
+  const q = quote(cfg, sel.guests, sel.shots, sel.unlimited);
+  const active = Boolean(ev && ev.pay_status !== "draft");
+  const credit = active && ev.pay_status === "paid" ? ev.price_basis || 0 : 0;
+  const keepCredit = active ? ev.keep_basis || 0 : 0;
+  const keep = keepFee(cfg, sel.keepDays);
+  const paidDays = active ? ev.extra_days_paid || 0 : 0;
+  const starts = active ? ev.starts_at : sel.starts, ends = active ? sel.ends || ev.ends_at : sel.ends;
+  const extra = Math.max(paidDays, sel.extraDays ?? extraDays(cfg, starts, ends));
+  const extraFee = extraDayFee(cfg, extra - paidDays);
+  const resched = active ? rescheduleFee(cfg, ev.ends_at, sel.ends) : 0;
+  const due = Math.max(0, q.total - credit), keepDue = Math.max(0, keep - keepCredit);
+  return { ...q, credit, due, promo_discount: 0, keep_days: sel.keepDays, keep_fee: keep, keep_credit: keepCredit, keep_due: keepDue,
+    extra_days: extra, extra_days_paid: paidDays, extra_day_fee: extraFee, reschedule_fee: resched, ends_at: active ? sel.ends || null : null,
+    amount: due + keepDue + extraFee + resched };
+}
+
+// Isi roll terbanyak dengan tarif yang sama (mis. 20 potretan -> 24): bisa dinaikkan tanpa biaya
+export const sameRateUpTo = (cfg, shots) => Math.min(shotsCap(cfg), (cfg.roll_tiers || []).find(([max]) => shots <= max)?.[0] ?? shots);
+// Diskon jumlah tamu berikutnya yang sudah dekat (paling jauh 20% lagi): [min_tamu, persen]
+export const nextDiscount = (cfg, guests) => [...(cfg.discounts || [])].sort((a, b) => a[0] - b[0]).find(([min]) => min > guests && guests >= min * 0.8) || null;
 
 export const rp = (n) => "Rp" + Math.round(Number(n) || 0).toLocaleString("id-ID");

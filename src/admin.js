@@ -989,7 +989,7 @@ async function keuangan(body) {
               <label>Geser tanggal, per hari (Rp)<input type="number" name="reschedule_per_day" min="0" step="10" value="${cfg.reschedule_per_day ?? 3890}" /></label>
               <label>Ganti jam di hari yang sama (Rp)<input type="number" name="reschedule_same_day" min="0" step="10" value="${cfg.reschedule_same_day ?? 1890}" /></label>
             </div>
-            <p class="hint">Berlaku untuk acara yang sudah aktif, lewat Upgrade acara. Tanggal mundur atau maju 2 hari = 2 × biaya per hari. Draf bebas diubah tanpa biaya.</p>
+            <p class="hint">Berlaku untuk acara yang sudah aktif, lewat Upgrade acara. Diundur 2 hari = 2 × biaya per hari; dimajukan gratis. Draf bebas diubah tanpa biaya.</p>
           </fieldset>
           <fieldset><legend>Durasi acara</legend>
             <div class="date-row">

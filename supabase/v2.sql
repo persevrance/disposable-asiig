@@ -1102,7 +1102,7 @@ begin
   if p_patch ? 'max_shots' then
     v := (p_patch->>'max_shots')::int;
     if v is null or v < 1 or v > shots_cap() then raise exception 'JATAH_MELEBIHI_BATAS'; end if;
-    if v < e.max_shots and not v_admin then raise exception 'JATAH_TIDAK_BOLEH_TURUN'; end if;
+    if v < e.max_shots and not v_admin and e.pay_status <> 'draft' then raise exception 'JATAH_TIDAK_BOLEH_TURUN'; end if;
     if v < (select coalesce(max(shots_used), 0) from event_members where event_id = p_event) then
       raise exception 'JATAH_DI_BAWAH_PEMAKAIAN';
     end if;
@@ -1122,6 +1122,8 @@ begin
       e.needs_review := true;
     end if;
   end if;
+  -- Draf yang diperkecil di bawah batas tinjauan tidak perlu ditinjau lagi
+  if e.pay_status = 'draft' and e.max_members < s.review_guests then e.needs_review := false; end if;
 
   if p_patch ? 'event_type' then e.event_type := nullif(p_patch->>'event_type', ''); end if;
   -- Hanya superadmin yang menunjuk pembuat acara; dari pengguna lain diabaikan (bukan galat,
@@ -2924,10 +2926,10 @@ $$;
 
 -- Biaya ubah jadwal selesai: tanggal bergeser N hari (zona Asia/Jakarta) = N × reschedule_per_day;
 -- hanya jam yang berubah di hari yang sama = reschedule_same_day. Sebelumnya tanpa jadwal selesai =
--- dihitung satu hari. Tidak berubah atau pembayaran mati = gratis.
+-- dihitung satu hari. Dimajukan (acara lebih pendek), tidak berubah, atau pembayaran mati = gratis.
 create or replace function reschedule_fee(p_old timestamptz, p_new timestamptz) returns int
 language sql stable security definer set search_path = public as $$
-  select case when not s.payments_enabled or p_new is null or p_old is not distinct from p_new then 0
+  select case when not s.payments_enabled or p_new is null or p_new <= p_old then 0
               when p_old is null then s.reschedule_per_day
               when (p_new at time zone 'Asia/Jakarta')::date = (p_old at time zone 'Asia/Jakarta')::date
                 then s.reschedule_same_day
@@ -3026,11 +3028,14 @@ end $$;
 -- Kode promo hanya untuk paket tamu × roll (bukan Unlimited, bukan masa simpan).
 -- Ubah jadwal: p_ends_at = jadwal selesai baru (hanya acara aktif); reschedule_fee ikut ditagih,
 -- tanpa kode promo.
+-- Acara yang belum dibuat (p_event kosong): hari tambahan dihitung dari p_starts_at dan p_ends_at.
 drop function if exists price_quote(int, int, text, uuid);
 drop function if exists price_quote(int, int, text, uuid, boolean, int);
+drop function if exists price_quote(int, int, text, uuid, boolean, int, timestamptz);
 create or replace function price_quote(p_guests int, p_shots int, p_promo text default null,
                                        p_event uuid default null, p_unlimited boolean default false,
-                                       p_keep_days int default null, p_ends_at timestamptz default null)
+                                       p_keep_days int default null, p_ends_at timestamptz default null,
+                                       p_starts_at timestamptz default null)
 returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare q jsonb; e events%rowtype; v_credit int := 0; v_sub int; v_disc int := 0; v_err text;
@@ -3052,6 +3057,9 @@ begin
                    case when v_paid then coalesce(p_ends_at, e.ends_at) else e.ends_at end));
       v_extra_due := extra_day_fee(v_extra - e.extra_days_paid);
     end if;
+  else
+    v_extra := event_extra_days(p_starts_at, p_ends_at);
+    v_extra_due := extra_day_fee(v_extra);
   end if;
   v_keep := coalesce(p_keep_days, e.keep_days, 30);
   v_keep_fee := keep_fee(v_keep);
@@ -3239,6 +3247,11 @@ begin
   v_extra := greatest(e.extra_days_paid, event_extra_days(e.starts_at, coalesce(v_ends, e.ends_at)));
   v_extra_due := extra_day_fee(v_extra - e.extra_days_paid);
   v_base := v_sub - v_disc + v_keep_due + v_resched + v_extra_due;
+  -- Draf yang diubah menjadi ukuran gratis tetap memakai jatah acara gratis (sama dengan create_event)
+  if v_kind = 'new' and v_list + v_keep_total + v_extra_due = 0 and not is_superadmin()
+     and (select count(*) from events x where x.owner_id = e.owner_id and x.pay_status = 'free' and open_now(x)) >= s.free_events_per_user then
+    raise exception 'BATAS_ACARA_GRATIS';
+  end if;
   v_fee := pay_fee(v_base, v_method);
 
   select * into o from orders
@@ -3690,7 +3703,7 @@ grant execute on function
   valid_ornament(text), creation_state(), can_create_event(int, int),
   set_creation_mode(text, text, timestamptz, int, int), join_creation_waitlist(boolean),
   admin_capacity(), capacity_tick(), review_event(uuid),
-  price_settings(), price_quote_raw(int, int, boolean), price_quote(int, int, text, uuid, boolean, int, timestamptz),
+  price_settings(), price_quote_raw(int, int, boolean), price_quote(int, int, text, uuid, boolean, int, timestamptz, timestamptz),
   shots_cap(), keep_fee(int), reschedule_fee(timestamptz, timestamptz),
   event_extra_days(timestamptz, timestamptz), extra_day_fee(int),
   start_order(uuid, int, int, text, text, boolean, int, timestamptz), order_status(text), event_orders(uuid),

@@ -4,7 +4,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { quote, keepFee, shotsCap, payFee, extraDays } from "../src/price.js";
+import { quote, keepFee, shotsCap, payFee, extraDays, estimate, sameRateUpTo, nextDiscount } from "../src/price.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (f) => readFileSync(`${root}/supabase/${f}`, "utf8");
@@ -838,6 +838,43 @@ const xuq = (await as("host", `select price_quote(5, 24, null, $1, false, null, 
 ok(xuq.extra_day_fee === 25000 && xuq.amount === xu.amount, "price_quote upgrade = start_order");
 await db.query(`select midtrans_notify($1, 'settlement', null, 'qris', $2)`, [xu.id, xu.amount]);
 ok((await db.query(`select extra_days_paid from events where id = $1`, [xd])).rows[0].extra_days_paid === 3, "upgrade lunas: extra_days_paid = 3");
+// estimate() di layar = price_quote() di server, untuk acara baru dan upgrade
+{
+  let bad = [];
+  const cmp = (js, sql, label) => { for (const k of ["total", "credit", "due", "keep_fee", "keep_due", "extra_days", "extra_day_fee", "reschedule_fee", "amount"]) if (Number(js[k]) !== Number(sql[k])) bad.push(`${label} ${k}: ${js[k]} != ${sql[k]}`); };
+  for (let i = 0; i < 60; i++) {
+    const s = { guests: 1 + (i * 37) % 320, shots: 1 + (i * 13) % 100, unlimited: i % 11 === 0, keepDays: 1 + (i * 7) % 90, starts: iso(0), ends: iso(1 + (i * 9) % 130) };
+    cmp(estimate(dcfg, s), (await as("host", `select price_quote($1, $2, null, null, $3, $4, $5, $6) q`, [s.guests, s.shots, s.unlimited, s.keepDays, s.ends, s.starts]))[0].q, `baru ${i}`);
+  }
+  const ev = (await as("host", `select * from my_status($1)`, [xd]))[0];
+  const base = (await as("host", `select price_quote(5, 24, null, $1) q`, [xd]))[0].q;
+  for (const h of [null, 60, 89, 90, 91, 100, 118, 200]) for (const g of [5, 60]) {
+    const s = { guests: g, shots: 24, unlimited: false, keepDays: ev.keep_days, ends: h === null ? null : iso(h) };
+    cmp(estimate(dcfg, s, { ...ev, extra_days_paid: base.extra_days_paid }), (await as("host", `select price_quote($1, 24, null, $2, false, null, $3) q`, [g, xd, s.ends]))[0].q, `upgrade ${h} jam ${g} tamu`);
+  }
+  ok(!bad.length, `estimate() = price_quote() ${bad.slice(0, 3)}`);
+  const maju = (await as("host", `select start_order($1, null, null, null, 'qris', null, null, $2) o`, [xd, iso(70)]))[0].o;
+  ok(maju.amount === 0 && maju.status === "paid", "jadwal selesai dimajukan: gratis dan langsung berlaku");
+  ok(sameRateUpTo(dcfg, 20) === 24 && sameRateUpTo(dcfg, 24) === 24 && nextDiscount(dcfg, 45)[0] === 50 && !nextDiscount(dcfg, 30), "saran harga: isi roll dan diskon berikutnya");
+}
+// Draf boleh diperkecil sebelum dibayar; ukuran gratis tetap memakai jatah acara gratis
+{
+  const d = (await as("host", `select create_event('Draf diubah', 36, 100) id`))[0].id;
+  await as("host", `select set_event($1, $2)`, [d, { max_members: 60, max_shots: 24 }]);
+  const o = (await as("host", `select start_order($1, null, null, null, 'qris') o`, [d]))[0].o;
+  ok(o.guests === 60 && o.shots === 24 && o.list_price === quote(dcfg, 60, 24).total, `draf diperkecil: tagihan ikut turun ${o.list_price}`);
+  await as("host", `select set_event($1, $2)`, [d, { unlimited: true }]);
+  await as("host", `select set_event($1, $2)`, [d, { unlimited: false, max_members: 5, max_shots: 12 }]);
+  const back = (await db.query(`select unlimited, max_members, max_shots from events where id = $1`, [d])).rows[0];
+  ok(!back.unlimited && back.max_members === 5 && back.max_shots === 12, "draf: Unlimited bisa dibatalkan");
+  const free = Number((await db.query(`select count(*) n from events e where owner_id = (select owner_id from events where id = $1) and pay_status = 'free' and open_now(e)`, [d])).rows[0].n);
+  await db.query(`update app_settings set free_events_per_user = $1`, [free]);
+  await expectErr("host", `select start_order($1)`, [d], "BATAS_ACARA_GRATIS");
+  await db.query(`update app_settings set free_events_per_user = $1`, [free + 1]);
+  ok((await as("host", `select start_order($1) o`, [d]))[0].o.status === "paid", "draf ukuran gratis: aktif tanpa biaya bila jatah masih ada");
+  await db.query(`update app_settings set free_events_per_user = 2`);
+  await as("host", `select delete_event($1)`, [d]);
+}
 // Draf tanpa jadwal selesai: saat lunas dibatasi 24 jam dari mulai
 const xn = (await as("host", `select create_event('Tanpa selesai', 24, 50) id`))[0].id;
 await as("host", `select set_event($1, $2)`, [xn, { starts_at: iso(0) }]);
