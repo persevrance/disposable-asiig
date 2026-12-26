@@ -1,7 +1,8 @@
 // Halaman harga publik (#/harga), bisa dibuka tanpa login. Angka dari price_settings()
 // dan rumus src/price.js, jadi selalu sama dengan yang ditagih saat membuat acara.
 import { supabase, rpc, friendly } from "./supabase.js";
-import { quote, rp } from "./price.js";
+import { rp, shotsCap, estimate } from "./price.js";
+import { priceLines, shotsInfo, guestsInfo, infoHtml, keepLine, keepChoices, durationLine, money } from "./price-view.js";
 import { el, esc, toast, brandLockup } from "./ui.js";
 import { t, langSwitch, bindLangSwitch } from "./i18n.js";
 
@@ -38,21 +39,37 @@ export async function renderPricing(setView, { loggedIn }) {
   try { cfg = await rpc("price_settings"); }
   catch (e) { view.querySelector(".pr-body").innerHTML = `<p class="hint">${esc(friendly(e))}</p>`; return; }
   view.querySelector(".pr-lead").textContent = t("Tentukan sendiri jumlah tamu dan isi roll filmnya. Bayar sekali per acara, tanpa langganan. Sampai {n} tamu gratis.", { n: cfg.free_guests });
-  const maxG = Math.min(cfg.max_members_limit, 2000), maxR = Math.min(cfg.max_shots_limit, 100);
-  const st = { g: Math.min(50, maxG), r: Math.min(24, maxR) };
+  const maxG = Math.min(cfg.max_members_limit, 2000), maxR = shotsCap(cfg);
+  const st = { g: Math.min(50, maxG), r: Math.min(24, maxR), unlimited: false, keepDays: cfg.keep_free_days, days: 0 };
 
   view.querySelector(".pr-body").innerHTML = `
     <section class="pr-calc">
       <div class="pr-pick card">
-        <div class="pr-field">
+        <div class="cr-seg" role="radiogroup" aria-label="${t("Jenis paket")}">
+          <button type="button" role="radio" data-unl="false"><b>${t("Atur sendiri")}</b><small>${t("Bayar sesuai ukuran")}</small></button>
+          <button type="button" role="radio" data-unl="true"><b>Unlimited</b><small>${rp(cfg.price_unlimited)}</small></button>
+        </div>
+        <div class="pr-field" data-size-only>
           <div class="pr-row"><label for="pr-g">${t("Jumlah tamu")}</label><output class="pr-big" data-out="g"></output></div>
           <input id="pr-g" type="range" min="1" max="${maxG}" step="1" />
           <div class="chips" role="group" aria-label="${t("Jumlah tamu")}">${G_PRESETS.filter((v) => v <= maxG).map((v) => `<button type="button" class="chip" data-g="${v}">${v}</button>`).join("")}</div>
+          <div class="pi" data-info="g"></div>
         </div>
-        <div class="pr-field">
+        <div class="pr-field" data-size-only>
           <div class="pr-row"><label for="pr-r">${t("Isi roll per tamu")}</label><span><output class="pr-big" data-out="r"></output> <small>${t("potretan")}</small></span></div>
           <input id="pr-r" type="range" min="1" max="${maxR}" step="1" />
           <div class="chips" role="group" aria-label="${t("Isi roll per tamu")}">${R_PRESETS.filter(([v]) => v <= maxR).map(([v, l]) => `<button type="button" class="chip" data-r="${v}">${esc(t(l))}</button>`).join("")}</div>
+          <div class="pi" data-info="r"></div>
+        </div>
+        <div class="pr-field">
+          <b class="pr-label" id="pr-keep">${t("Simpan foto")}</b>
+          <div class="cr-opts" role="radiogroup" aria-labelledby="pr-keep">${keepChoices(cfg).map((k) => `<button type="button" class="cr-pick" role="radio" data-keep="${k.days}"><b>${t("{d} hari", { d: k.days })}</b><small>${k.fee ? `+${rp(k.fee)}` : t("Gratis")}</small></button>`).join("")}</div>
+          <div class="pi">${infoHtml({ line: keepLine(cfg) })}</div>
+        </div>
+        <div class="pr-field">
+          <div class="pr-row"><label for="pr-d">${t("Lama acara")}</label>
+            <select id="pr-d">${[0, 1, 2, 3, 4, 6].map((d) => `<option value="${d}">${t("Sampai {n} jam", { n: (cfg.event_base_hours ?? 24) + d * 24 })}</option>`).join("")}</select></div>
+          <div class="pi" data-info="d"></div>
         </div>
       </div>
       <div class="pr-total" aria-live="polite">
@@ -61,14 +78,14 @@ export async function renderPricing(setView, { loggedIn }) {
         <span class="pr-per"></span>
         <div class="pr-lines"></div>
         <button type="button" class="btn pr-cta" data-act="create">${t("Buat acara dengan pengaturan ini")}</button>
-        <small>${t("Bisa tambah tamu atau potretan nanti, cukup bayar selisihnya.")}</small>
+        <small>${t("Belum termasuk biaya layanan pembayaran. Bisa tambah tamu atau potretan nanti, cukup bayar selisihnya.")}</small>
       </div>
     </section>
     <section class="pr-how">
       <h2>${t("Cara harga dihitung")}</h2>
       <div class="pr-cards">
-        <div class="card"><b>${t("Tarif per tamu, sesuai isi roll")}</b>
-          ${cfg.roll_tiers.map(([max, p], i) => `<div class="pr-line"><span>${i ? cfg.roll_tiers[i - 1][0] + 1 : 1}–${max} ${t("potretan")}</span><b>${rp(p)}</b></div>`).join("")}</div>
+        <div class="card"><b>${t("Tarif per tamu, sesuai isi roll")}</b><small class="hint">${t("Angka kecil: harga setara per potretan bila rollnya penuh.")}</small>
+          ${cfg.roll_tiers.map(([max, p], i) => `<div class="pr-line"><span>${i ? cfg.roll_tiers[i - 1][0] + 1 : 1}–${max} ${t("potretan")} <small>${t("sekitar {x}", { x: rp(p / max) })}</small></span><b>${rp(p)}</b></div>`).join("")}</div>
         <div class="card"><b>${t("Makin ramai, makin murah")}</b>
           ${cfg.discounts.length ? cfg.discounts.map(([min, p], i) => `<div class="pr-line"><span>${min}${cfg.discounts[i + 1] ? `–${cfg.discounts[i + 1][0] - 1}` : "+"} ${t("tamu")}</span><b class="ok-text">−${p}%</b></div>`).join("") : `<p class="hint">–</p>`}</div>
         <div class="card"><b>${t("Aturan kecil")}</b>
@@ -107,25 +124,33 @@ export async function renderPricing(setView, { loggedIn }) {
     view.querySelector('[data-out="r"]').textContent = st.r;
     view.querySelectorAll("[data-g]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.g) === st.g)));
     view.querySelectorAll("[data-r]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.r) === st.r)));
-    const q = quote(cfg, st.g, st.r);
-    view.querySelector(".pr-sum").textContent = q.total ? rp(q.total) : t("Gratis");
-    view.querySelector(".pr-per").textContent = q.total ? t("sekitar {x} per tamu", { x: rp(q.total / st.g) }) : t("Cocok untuk mencoba bersama teman dekat.");
-    view.querySelector(".pr-lines").innerHTML = `
-      <div><span>${st.g} ${t("tamu")} × ${rp(q.rate)}</span><span>${rp(q.subtotal)}</span></div>
-      <div><span>${q.discount_pct ? t("Diskon {p}% jumlah tamu", { p: q.discount_pct }) : t("Diskon jumlah tamu")}</span><span class="ok-text">${q.discount_pct ? `−${rp(q.volume_discount)}` : "–"}</span></div>
-      <div><span>${t("Total potretan maksimum")}</span><span>${(st.g * st.r).toLocaleString("id-ID")} ${t("foto")}</span></div>`;
+    view.querySelectorAll("[data-unl]").forEach((b) => b.setAttribute("aria-checked", String((b.dataset.unl === "true") === st.unlimited)));
+    view.querySelectorAll("[data-keep]").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.keep) === st.keepDays)));
+    view.querySelectorAll("[data-size-only]").forEach((x) => { x.hidden = st.unlimited; });
+    view.querySelector('[data-info="g"]').innerHTML = infoHtml(guestsInfo(cfg, st.g, st.r));
+    view.querySelector('[data-info="r"]').innerHTML = infoHtml(shotsInfo(cfg, st.r));
+    view.querySelector('[data-info="d"]').innerHTML = infoHtml({ line: durationLine(cfg, st.days) });
+    const q = estimate(cfg, { guests: st.g, shots: st.r, unlimited: st.unlimited, keepDays: st.keepDays, extraDays: st.days });
+    view.querySelector(".pr-sum").textContent = money(q.amount);
+    view.querySelector(".pr-per").textContent = !q.amount ? t("Cocok untuk mencoba bersama teman dekat.") : st.unlimited ? t("Tamu dan potretan tanpa batas") : t("sekitar {x} per tamu", { x: rp(q.amount / st.g) });
+    view.querySelector(".pr-lines").innerHTML = priceLines(cfg, q, { guests: st.g, shots: st.r });
   }
   gIn.oninput = () => { st.g = Number(gIn.value); render(); };
   rIn.oninput = () => { st.r = Number(rIn.value); render(); };
   view.querySelector(".pr-calc").addEventListener("click", (e) => {
     const g = e.target.closest("[data-g]"), r = e.target.closest("[data-r]");
+    const u = e.target.closest("[data-unl]"), k = e.target.closest("[data-keep]"), tip = e.target.closest("[data-tip]");
+    if (u) st.unlimited = u.dataset.unl === "true";
+    if (k) st.keepDays = Number(k.dataset.keep);
+    if (tip) { const v = tip.dataset.tipV; if (tip.dataset.tip === "guests") st.g = Number(v); else if (tip.dataset.tip === "shots") st.r = Number(v); else st.unlimited = true; }
     if (g) st.g = Number(g.dataset.g);
     if (r) st.r = Number(r.dataset.r);
-    if (g || r) render();
+    if (g || r || u || k || tip) render();
   });
+  view.querySelector("#pr-d").onchange = (e) => { st.days = Number(e.target.value); render(); };
   // Buat acara dengan ukuran ini: ke #/buat (router meminta login Google bila perlu)
   view.querySelector('[data-act="create"]').onclick = () => {
-    try { localStorage.setItem("createPreset", JSON.stringify({ guests: st.g, shots: st.r })); }
+    try { localStorage.setItem("createPreset", JSON.stringify({ guests: st.g, shots: st.r, unlimited: st.unlimited, keepDays: st.keepDays })); }
     catch { /* penyimpanan diblokir: halaman memakai angka bawaan */ }
     location.hash = "#/buat";
   };

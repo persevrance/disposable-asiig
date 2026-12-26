@@ -919,7 +919,7 @@ html.dark .tile img { background: #1a2233; }
 .cr-in { max-width: 520px; margin: 0 auto; padding: max(1rem, env(safe-area-inset-top)) 1.25rem max(1.5rem, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1rem; min-height: 100dvh; box-sizing: border-box; }
 .cr-top { display: flex; align-items: center; justify-content: space-between; }
 .cr-count { font-size: .9rem; font-weight: 800; color: var(--muted); }
-.cr-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.cr-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .cr-steps i { height: 6px; border-radius: 999px; background: var(--line); }
 .cr-steps i.on { background: var(--primary); }
 .cr-title h1 { margin: 0; font-size: 1.7rem; line-height: 1.15; }
@@ -1149,3 +1149,93 @@ html.dark .tile img { background: #1a2233; }
   .panel[data-tab]:not([data-tab="undangan"]) .sstat:not([hidden]) { display: flex; align-items: baseline; gap: .3rem; }
   .panel[data-tab]:not([data-tab="undangan"]) .sstat b, .panel[data-tab]:not([data-tab="undangan"]) .sstat b small { font-size: .95rem; }
 }
+
+/* ===================== Pemesanan: total di bawah layar, keterangan harga, bagian terlipat ===================== */
+.tbar { position: sticky; bottom: 0; z-index: 3; margin: auto -1.25rem 0; padding: .7rem 1.25rem max(.8rem, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1.5px solid var(--line); display: grid; gap: .55rem; }
+.cr-in > .tbar, .cr-in .pay > .tbar { margin-bottom: calc(-1 * max(1.5rem, env(safe-area-inset-bottom))); }
+.cr-in > .pay-host { flex: 1; display: grid; }
+.cr-in .pay { align-content: start; grid-auto-rows: auto; }
+.cr-in .pay:has(.tbar) { display: flex; flex-direction: column; gap: 1rem; }
+.pay-dialog .tbar { background: var(--card); margin: 0 -1.25rem -1.25rem; bottom: -1.25rem; }
+.tb-lines { display: grid; gap: .45rem; padding-bottom: .6rem; border-bottom: 1.5px dashed var(--line); max-height: 45dvh; overflow: auto; }
+.tb-lines[hidden] { display: none; }
+.tb-sum { font: inherit; color: var(--text); background: none; border: 0; padding: 0; min-height: 44px; width: 100%; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: .75rem; text-align: left; }
+.tb-sum > span { display: grid; gap: 1px; font-weight: 800; }
+.tb-sum small { font-size: .78rem; font-weight: 600; color: var(--muted); }
+.tb-sum .tb-r { text-align: right; justify-items: end; }
+.tb-num { font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-size: 1.45rem; font-weight: 600; line-height: 1.15; }
+.tb-r small { display: inline-flex; align-items: center; gap: 2px; color: var(--primary-text, var(--primary)); font-weight: 800; }
+.tb-sum svg { transition: transform .15s; transform: rotate(180deg); }
+.tb-sum[aria-expanded="true"] svg { transform: none; }
+.tb-btns { display: flex; gap: .6rem; }
+.tb-btns .btn { flex: 1; justify-content: center; min-height: 52px; font-weight: 800; font-size: 1rem; }
+.tb-btns .btn.primary { flex: 2; }
+.tb-btns .btn:only-child { flex: 1; }
+/* keterangan harga satu baris dan saran */
+.pi { display: grid; justify-items: start; gap: .3rem; }
+.pi-line { font-size: .85rem; font-weight: 600; color: var(--muted); line-height: 1.4; }
+.pi.on .pi-line { color: var(--primary-text, var(--primary)); font-weight: 800; }
+.pi-note { font-size: .82rem; font-weight: 700; color: var(--mint-text); }
+.pi-tip { font: inherit; font-size: .82rem; font-weight: 800; color: var(--mint-text); background: var(--mint-soft); border: 0; border-radius: 999px; padding: .45rem .8rem; min-height: 36px; cursor: pointer; text-align: left; }
+.sz { display: grid; gap: .5rem; }
+.sz + .sz { border-top: 1px solid var(--line); padding-top: .85rem; }
+.sz .chips { margin: 0; }
+.sz .chips:empty { display: none; }
+.cr-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cr-pick[aria-checked="true"] { background: var(--primary-soft); border: 2px solid var(--primary); }
+.cr-opts .cr-pick small { font-size: .8rem; }
+.cr-from { margin: 0; display: flex; align-items: center; gap: .55rem; padding: .6rem .8rem; border-radius: 14px; background: var(--mint-soft); color: var(--mint-text); font-size: .88rem; font-weight: 600; }
+.cr-from svg { width: 18px; height: 18px; flex: none; }
+.cr-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .8rem; }
+.cr-dates label { display: grid; gap: .4rem; margin: 0; font-weight: 800; font-size: .92rem; }
+.cr-skip { margin-left: auto; margin-right: .75rem; font-weight: 800; font-size: .88rem; min-height: 44px; }
+.cr-title h1:focus { outline: none; }
+.fld-err { display: block; color: var(--danger); font-weight: 700 !important; font-size: .85rem; margin-top: -.4rem; }
+input[aria-invalid="true"] { border-color: var(--danger); }
+.cr-fold { background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 0; margin: 0; }
+.cr-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem .9rem; min-height: 56px; box-sizing: border-box; margin: 0; color: var(--text); font-size: .95rem; font-weight: 800; }
+.cr-fold > summary::-webkit-details-marker { display: none; }
+.cr-fold > summary::after { content: ""; flex: none; width: 9px; height: 9px; margin-right: 4px; border-right: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted); transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; }
+.cr-fold[open] > summary::after { transform: rotate(-135deg) translate(-3px, -3px); }
+.cr-fold > summary > span { display: grid; gap: 2px; min-width: 0; }
+.cr-fold > summary small { font-size: .82rem; font-weight: 600; color: var(--muted); }
+.cr-fold > summary em { font-style: normal; font-weight: 800; color: var(--primary-text, var(--primary)); }
+.cr-fold-in { display: grid; gap: .85rem; padding: .2rem .9rem .95rem; }
+.cr-fold-in > label { display: grid; gap: .4rem; margin: 0; font-weight: 800; font-size: .92rem; }
+.pay-promo-fold .pay-promo { padding: 0 .9rem .9rem; }
+.pay-promo-fold .pay-err { padding: 0 .9rem .9rem; margin-top: -.3rem; }
+.dialog .pay-err, .pay .pay-err { color: var(--danger); font-weight: 700; }
+/* periksa pesanan */
+.rv { background: var(--card); border: 1.5px solid var(--line); border-radius: 18px; padding: .2rem .95rem; }
+.rv-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem 0; }
+.rv-row + .rv-row { border-top: 1px solid var(--line); }
+.rv-row > div { display: grid; gap: 1px; min-width: 0; }
+.rv-row small { font-size: .78rem; font-weight: 700; color: var(--muted); }
+.rv-row b { font-size: 1rem; overflow-wrap: anywhere; }
+.rv-row span { font-size: .87rem; color: var(--muted); }
+.rv-row .linklike { flex: none; min-width: 48px; min-height: 44px; font-weight: 800; }
+.rv-del { justify-self: center; align-self: center; color: var(--danger); min-height: 44px; font-weight: 700; }
+.pay-method-opt span { flex: 1; }
+.pay-method-opt em { font-style: normal; font-size: .75rem; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.pay-method-grid { grid-template-columns: minmax(0, 1fr); }
+.pay-tip { margin: 0; display: flex; gap: .6rem; padding: .65rem .8rem; border-radius: 14px; background: var(--sun-soft); color: var(--sun-text) !important; font-size: .85rem; line-height: 1.45; }
+.pay-tip[hidden] { display: none; }
+.pay-tip svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.pay-legal { margin: 0; font-size: .8rem; text-align: center; }
+.pay-dialog { position: relative; }
+.pay-x { position: absolute; right: -.5rem; top: -.5rem; z-index: 4; background: var(--card); }
+.pay-dialog .pay > h3, .pay-dialog .pay-head { padding-right: 2.5rem; }
+.pending-pay[hidden] { display: none; }
+.pr-label { font-weight: 800; font-size: 1.05rem; }
+.pr-row select { width: auto; min-width: 9.5rem; margin: 0; }
+.pr-field[hidden] { display: none; }
+.pr-line small { color: var(--muted); font-size: .78rem; }
+.pr-lines small { color: #b7bfcc; }
+.pr-lines .minus span:last-child { color: #5ad8b6; }
+.pay, .cr-fold-in, .sz, .pay-dialog, .pay-host { grid-template-columns: minmax(0, 1fr); }
+.up-ends { flex-wrap: wrap; }
+.up-ends input { flex: 1 1 100%; }
+.pay-wait .pay-actions { width: 100%; }
+.tb-lines small, .pr-lines small { display: block; }
+.tb-lines > div > span:last-child, .pr-lines > div > span:last-child { white-space: nowrap; }
+.cr-opts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
