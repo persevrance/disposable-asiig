@@ -183,6 +183,14 @@ Edge Function lama `purge-events` tidak dipakai lagi dan boleh dihapus dari Supa
 | Refund penuh atau sebagian | Nominal dicatat dan dikurangkan dari pendapatan. Acara tidak diubah otomatis | Tutup atau sesuaikan acara bila perlu |
 | Kabar Midtrans tidak sampai | Dicek ulang tiap 10 menit selama 3 hari | - |
 
+### 9. Sebelum terbit
+
+- `npm run build` menjalankan semua tes otomatis lebih dulu (`prebuild`). Bila ada yang gagal, build berhenti,
+  jadi Cloudflare tetap menyajikan versi lama.
+- Tes browser (`npm run test:e2e`) memerlukan Chrome, jadi dijalankan di komputer sebelum push.
+- Urutan bila SQL ikut berubah: jalankan `supabase/v2.sql` dulu, baru push, lalu deploy Edge Function yang berubah.
+- Fitur baru: tentukan apa yang terjadi bila gagal, siapa yang diberi tahu, di mana filenya, dan siapa yang menghapusnya.
+
 ## Uji di HP (daftar periksa)
 
 - [ ] Login Google di Android (Chrome) dan iPhone (Safari).

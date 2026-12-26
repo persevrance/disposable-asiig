@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "npm run test:sql && npm run test:pay && npm run test:r2 && npm run test:jobs",
+    "prebuild": "npm test",
     "build": "vite build",
     "preview": "vite preview",
     "test:sql": "node tests/sql.test.mjs",
