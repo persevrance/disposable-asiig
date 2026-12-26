@@ -25,6 +25,7 @@ drop table if exists job_runs, album_push, email_outbox, orders, promo_codes, cr
   photos, event_members, event_invites, events, event_creators, profiles cascade;
 
 drop function if exists
+  valid_shot_options(jsonb),
   handle_new_user(), gen_code(), assert_owner(uuid),
   join_event(text), reserve_shot(uuid, uuid), confirm_shot(uuid),
   visible_photos(uuid), get_album(uuid, timestamptz, int),

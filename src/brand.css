@@ -1239,3 +1239,14 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .tb-lines small, .pr-lines small { display: block; }
 .tb-lines > div > span:last-child, .pr-lines > div > span:last-child { white-space: nowrap; }
 .cr-opts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+/* Pengaturan: pilihan potretan per peserta */
+.shot-lbl { display: block; font-weight: 700; font-size: .9rem; }
+.shot-classic { display: grid; gap: .5rem; }
+.shot-classic .chips { flex-wrap: wrap; overflow: visible; }
+.shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .6rem .75rem; }
+.shot-grid .shot-lbl { grid-column: 1 / -1; }
+.shot-grid label { margin: 0; }
+.shot-set input[aria-invalid] { border-color: var(--danger, #b3261e); }
+.hint.bad { color: var(--danger, #b3261e); }
+.shot-classic, .shot-grid { margin: .75rem 0; }

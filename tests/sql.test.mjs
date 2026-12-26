@@ -1194,6 +1194,24 @@ for (const t of ["events", "event_members", "profiles", "orders"]) await expectE
   await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null, 1200)`, [e1], "FILM_HABIS");
 }
 
+// Pilihan potretan: diatur superadmin, terbaca siapa pun lewat price_settings
+{
+  const base = { presets: [12, 24, 36], classic: 12, default: 12, types: { nikahan: 24, trip: 36 } };
+  const set = (o) => [`select admin_set_settings($1)`, [{ shot_options: o }]];
+  ok((await as("host", `select price_settings() p`))[0].p.shot_options.classic === 27, "shot_options bawaan: klasik 27");
+  await as("admin", ...set(base));
+  const o = (await as("host", `select price_settings() p`))[0].p.shot_options;
+  ok(o.classic === 12 && o.default === 12 && o.types.nikahan === 24, "klasik dan isian awal bisa diganti superadmin");
+  await as("admin", ...set({ ...base, classic: null }));
+  ok((await as("host", `select price_settings() p`))[0].p.shot_options.classic === null, "label klasik boleh dikosongkan");
+  await expectErr("host", ...set(base), "BUKAN_SUPERADMIN");
+  for (const [why, bad] of [["klasik di luar pilihan", { classic: 27 }], ["kosong", { presets: [] }], ["ganda", { presets: [12, 12] }], ["tidak urut", { presets: [24, 12] }],
+    ["di atas 500", { presets: [12, 501] }], ["terlalu banyak", { presets: [1, 2, 3, 4, 5, 6, 7, 8, 12] }], ["bukan angka", { default: "abc" }], ["jenis nol", { types: { trip: 0 } }], ["tanpa bawaan", { default: null }]]) {
+    let err = ""; try { await as("admin", ...set({ ...base, ...bad })); } catch (e) { err = e.message; }
+    ok(err.includes("shot_options_check"), `pilihan potretan ditolak: ${why}`);
+  }
+}
+
 // reset then reinstall
 await db.exec(read("reset.sql"));
 await db.exec(read("schema.sql"));

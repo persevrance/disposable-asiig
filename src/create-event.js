@@ -15,16 +15,17 @@ import { downloadQrCard } from "./qrcard.js";
 import { creationClosedDialog } from "./admin.js";
 import { priceSettings, mountPayment, cancelOpenOrders } from "./payment.js";
 import { rp, shotsCap, keepFee, estimate } from "./price.js";
+import { shotOptions, shotPresets } from "./shots.js";
 import { priceLines, totalBar, bindTotalBar, money, sizeField, bindSizeFields, shotsInfo, guestsInfo, infoHtml, keepLine, keepChoices, keepTip, durationLine } from "./price-view.js";
 import { el, esc, toast, fmtBytes, confirmDialog, actionSheet, copyText, keepPlace, ICON, fromLocalInput, toLocalInput, fmtRange } from "./ui.js";
 
 const DRAFT = "createDraft", STEPS = 4;
 const TYPES = [
-  { id: "nikahan", name: "Nikahan", shots: 36, film: "pastel" },
-  { id: "wisuda", name: "Wisuda", shots: 24, film: "senja" },
-  { id: "ulang_tahun", name: "Ulang tahun", shots: 24, film: "pagi" },
-  { id: "gathering", name: "Gathering", shots: 12, film: "asli" },
-  { id: "trip", name: "Trip", shots: 36, film: "pagi" },
+  { id: "nikahan", name: "Nikahan", film: "pastel" },
+  { id: "wisuda", name: "Wisuda", film: "senja" },
+  { id: "ulang_tahun", name: "Ulang tahun", film: "pagi" },
+  { id: "gathering", name: "Gathering", film: "asli" },
+  { id: "trip", name: "Trip", film: "pagi" },
   { id: "lainnya", name: "Lainnya" },
 ];
 const OPEN_MODES = [
@@ -35,7 +36,6 @@ const OPEN_MODES = [
   { id: "instant", name: "Langsung terlihat", desc: () => "Foto tamu tampil di album begitu dipotret, tanpa menunggu roll habis" },
 ];
 const G_PRESETS = [5, 25, 50, 100, 200, 300];
-const R_PRESETS = [[12], [24], [27, "27 · klasik"], [36], [50]];
 const DELAYS = [1, 2, 3, 6, 12, 24];
 
 const stampText = (iso) => { const d = iso ? new Date(iso) : new Date(); return `'${String(d.getFullYear()).slice(2)} ${String(d.getMonth() + 1).padStart(2, "0")} ${String(d.getDate()).padStart(2, "0")}`; };
@@ -78,6 +78,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
   const pc = Object.assign({ keep_free_days: 30, keep_per_day: 3000, keep_flat_days: 60, keep_flat: 200000, keep_max_days: 90, keep_max_price: 200000, price_unlimited: 999000, event_base_hours: 24, extra_day_price: 25000 }, price || {});
   const canUnlimited = (paid && !small) || Boolean(draft?.unlimited);
   const defFilm = FILMS[settings.default_film] ? settings.default_film : "asli";
+  const shotCfg = price || settings, shotOpt = shotOptions(shotCfg); // isian awal dan pilihan cepat dari Pengaturan
   const limits = { guests: [1, maxGuests], shots: [1, maxShots], keepDays: [pc.keep_free_days + 1, pc.keep_max_days] };
 
   // Isian: dari draf di database, sesi sebelumnya, atau paket yang dipilih di halaman harga
@@ -90,7 +91,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
   const meta = me?.user_metadata || {};
   const D = Object.assign({
     v: 2, step: 1, type: "", name: "", host: meta.full_name || meta.name || "", starts: "", ends: "",
-    lockStart: false, open: "roll", delayH: 2, openAt: "", keepDays: pc.keep_free_days, keepCustom: false, unlimited: false, film: defFilm, shots: Math.min(24, maxShots),
+    lockStart: false, open: "roll", delayH: 2, openAt: "", keepDays: pc.keep_free_days, keepCustom: false, unlimited: false, film: defFilm, shots: Math.min(shotOpt.default, maxShots),
     creatorEmail: me?.email || "", dateStamp: true, gallery: false, front: true, filmChoice: true, inviteOnly: false, guests: Math.min(50, maxGuests),
     albumPrivate: false, showNames: true, welcome: "", slug: "", slugTouched: false,
     fromPrice: false,   // ukuran dari halaman harga: template acara tidak menimpanya
@@ -123,7 +124,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
       step: STEPS, type: e.event_type || "", name: e.name, host: e.host_name || "", starts: toLocalInput(e.starts_at), ends: toLocalInput(e.ends_at),
       lockStart: Boolean(e.lock_until_start), open, delayH: open === "delay" ? gap : 2, openAt: open === "time" ? toLocalInput(e.reveal_at) : "",
       keepDays: e.keep_days, unlimited: Boolean(e.unlimited), film: e.film || defFilm,
-      guests: e.unlimited ? Math.min(50, maxGuests) : e.max_members, shots: e.unlimited ? Math.min(24, maxShots) : e.max_shots,
+      guests: e.unlimited ? Math.min(50, maxGuests) : e.max_members, shots: e.unlimited ? Math.min(shotOpt.default, maxShots) : e.max_shots,
       dateStamp: e.date_stamp, gallery: e.allow_gallery, front: e.allow_front, filmChoice: e.allow_film_choice, inviteOnly: e.invite_only,
       albumPrivate: e.album_private, showNames: !e.hide_names, welcome: e.welcome_text || "", slug: e.slug || "", slugTouched: true, sized: true,
       creatorEmail: e.creator_email || "",
@@ -209,7 +210,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
       ${D.fromPrice ? `<p class="cr-from" role="status">${ICON.check}<span>Paket dari halaman harga: <b>${size}</b></span></p>` : ""}
       <div class="cr-types" role="group" aria-label="Jenis acara">${TYPES.map((x) => `
         <button type="button" class="cr-pick" data-type="${x.id}" aria-pressed="${D.type === x.id}">
-          <b>${x.name}</b><small>${x.shots ? (keepSize ? esc(FILMS[x.film]?.name || "") : `${Math.min(x.shots, maxShots)} · ${esc(FILMS[x.film]?.name || "")}`) : "atur sendiri"}</small></button>`).join("")}
+          <b>${x.name}</b><small>${shotOpt.types[x.id] ? (keepSize ? esc(FILMS[x.film]?.name || "") : `${Math.min(shotOpt.types[x.id], maxShots)} · ${esc(FILMS[x.film]?.name || "")}`) : "atur sendiri"}</small></button>`).join("")}
       </div>
       <label>Nama acara<input name="name" required maxlength="80" placeholder="Contoh: Wisuda Angkatan 2026" value="${esc(D.name)}" autocomplete="off" /></label>
       <div class="cr-dates">
@@ -236,7 +237,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
     view.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => {
       const x = TYPES.find((y) => y.id === b.dataset.type);
       readStep(); D.type = x.id;
-      if (x.shots) { if (!keepSize) D.shots = Math.min(x.shots, maxShots); D.film = FILMS[x.film] ? x.film : D.film; }
+      if (shotOpt.types[x.id]) { if (!keepSize) D.shots = Math.min(shotOpt.types[x.id], maxShots); D.film = FILMS[x.film] ? x.film : D.film; }
       save(); render();
     }));
     view.querySelector('[data-act="dup"]')?.addEventListener("click", async () => {
@@ -262,7 +263,7 @@ export async function renderCreate(setView, { me, draft = null } = {}) {
       <div class="cr-card">
         ${sizeField({ key: "guests", label: "Jumlah tamu", value: D.guests, min: 1, max: maxGuests, presets: G_PRESETS.filter((v) => v <= maxGuests).map((v) => [v]),
           info: paid ? infoHtml(guestsInfo(pc, D.guests, D.shots, canUnlimited)) : infoHtml({ line: `Maksimal ${maxGuests} tamu${small ? " (sedang dibatasi)" : ""}.` }) })}
-        ${sizeField({ key: "shots", label: "Potretan per tamu", value: D.shots, min: 1, max: maxShots, presets: R_PRESETS.filter(([v]) => v <= maxShots),
+        ${sizeField({ key: "shots", label: "Potretan per tamu", value: D.shots, min: 1, max: maxShots, presets: shotPresets(shotCfg, maxShots),
           info: paid ? infoHtml(shotsInfo(pc, D.shots)) : infoHtml({ line: `Bebas 1–${maxShots} potretan${small ? " (sedang dibatasi)" : ""}.` }) })}
       </div>`}
       <fieldset class="cr-radios cr-keep"><legend>Simpan foto selama</legend>

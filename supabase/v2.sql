@@ -1536,6 +1536,7 @@ begin
     pay_fee_to_buyer    = coalesce((p_patch->>'pay_fee_to_buyer')::boolean, pay_fee_to_buyer),
     pay_fee_tax_pct     = coalesce((p_patch->>'pay_fee_tax_pct')::numeric, pay_fee_tax_pct),
     pay_fees            = coalesce(p_patch->'pay_fees', pay_fees),
+    shot_options        = coalesce(p_patch->'shot_options', shot_options),
     photo_mb_estimate   = coalesce((p_patch->>'photo_mb_estimate')::numeric, photo_mb_estimate),
     email_enabled       = coalesce((p_patch->>'email_enabled')::boolean, email_enabled),
     email_daily_cap     = coalesce((p_patch->>'email_daily_cap')::int, email_daily_cap),
@@ -2747,6 +2748,26 @@ alter table app_settings
   add column if not exists keep_flat_days int not null default 60 check (keep_flat_days between 1 and 3650),
   add column if not exists keep_flat int not null default 200000 check (keep_flat between 0 and 1000000000),
   add column if not exists keep_max_days int not null default 90 check (keep_max_days between 1 and 3650);
+-- Pilihan jatah potretan: pilihan cepat, angka berlabel klasik (boleh null), dan isian awal tiap
+-- jenis acara. Hanya isian awal dan tampilan; batas dan harga tetap dari kolom lain.
+create or replace function valid_shot_options(p jsonb) returns boolean
+language plpgsql immutable set search_path = public as $$
+declare v int[]; n int;
+begin
+  select array_agg(x::int order by i) into v from jsonb_array_elements_text(p->'presets') with ordinality t(x, i);
+  n := (p->>'classic')::int;
+  return cardinality(v) between 1 and 8 and v <@ array(select generate_series(1, 500))
+     and v = array(select distinct x from unnest(v) x order by x)
+     and (n is null or n = any(v)) and (p->>'default')::int between 1 and 500
+     and jsonb_typeof(p->'types') = 'object'
+     and not exists (select 1 from jsonb_each_text(p->'types') e
+                      where e.key !~ '^[a-z_]{1,30}$' or e.value is null or e.value::int not between 1 and 500);
+exception when others then return false;
+end $$;
+alter table app_settings add column if not exists shot_options jsonb not null default
+  '{"presets": [12, 24, 27, 36, 50], "classic": 27, "default": 24, "types": {"nikahan": 36, "wisuda": 24, "ulang_tahun": 24, "gathering": 12, "trip": 36}}';
+alter table app_settings drop constraint if exists app_settings_shot_options_check;
+alter table app_settings add constraint app_settings_shot_options_check check (coalesce(valid_shot_options(shot_options), false));
 -- Harga masa simpan maksimal (keep_max_days). Di antara hari paket dan hari maksimal: harga paket
 -- + per hari, dibatasi harga maksimal. Nilai awal = harga paket (tarif lama tidak berubah).
 alter table app_settings add column if not exists keep_max_price int;
@@ -2969,7 +2990,8 @@ language sql stable security definer set search_path = public as $$
     'reschedule_per_day', s.reschedule_per_day, 'reschedule_same_day', s.reschedule_same_day,
     'event_base_hours', s.event_base_hours, 'extra_day_price', s.extra_day_price,
     'pay_channels', s.pay_channels, 'pay_fee_to_buyer', s.pay_fee_to_buyer,
-    'pay_fee_tax_pct', s.pay_fee_tax_pct, 'pay_fees', s.pay_fees, 'shots_cap', shots_cap())
+    'pay_fee_tax_pct', s.pay_fee_tax_pct, 'pay_fees', s.pay_fees, 'shots_cap', shots_cap(),
+    'shot_options', s.shot_options)
     from app_settings s;
 $$;
 

@@ -11,6 +11,7 @@ import { downloadQrCard } from "./qrcard.js";
 import { renderReports } from "./moderation.js";
 import { openPayment, PAY_CHANNELS, DEFAULT_PAY_CHANNELS } from "./payment.js";
 import { quote, rp, payFee } from "./price.js";
+import { SHOT_DEFAULTS, SHOT_TYPES, shotOptions, parsePresets } from "./shots.js";
 
 // Metode yang punya tarif Midtrans sendiri (app_settings.pay_fees)
 const FEE_METHODS = [["qris", "QRIS"], ["gopay", "GoPay"], ["shopeepay", "ShopeePay"], ["va", "Virtual account"]];
@@ -1849,6 +1850,8 @@ async function pengaturan(body) {
         <p class="hint">Diberikan saat seseorang dijadikan pembuat acara. Batas orang yang sudah punya peran tidak berubah; atur satu per satu di Pengguna & peran.</p>
       </fieldset>
 
+  const shots = shotOptions(s), shotReady = Boolean(s.shot_options); // kolomnya ada setelah v2.sql terbaru dijalankan
+  s.shot_options = shots;
       <fieldset><legend>Foto</legend>
         <label>Resolusi foto (sisi terpanjang)
           <select name="photo_max_side">${RESOLUTIONS.map((r) => `<option value="${r}" ${r === s.photo_max_side ? "selected" : ""}>${r} px${resNote(r)}</option>`).join("")}</select></label>
@@ -1861,6 +1864,22 @@ async function pengaturan(body) {
 
       <fieldset><legend>Penyimpanan foto</legend>
         <label>Lokasi foto baru
+      <fieldset class="shot-set" ${shotReady ? "" : "disabled"}><legend>Potretan per peserta</legend>
+        ${shotReady ? "" : `<p class="hint bad">Belum bisa diubah: jalankan supabase/v2.sql terbaru dulu.</p>`}
+        <label>Pilihan cepat
+          <input name="shot_presets" inputmode="numeric" autocomplete="off" aria-describedby="shot-err shot-hint" value="${shots.presets.join(", ")}" /></label>
+        <p class="hint bad" id="shot-err" role="alert" hidden></p>
+        <p class="hint" id="shot-hint">Pisahkan dengan koma, paling banyak 8 angka. Tampil di buat acara, upgrade, dan halaman harga. Angka di atas batas maksimal tidak ditampilkan.</p>
+        <div class="shot-classic"><span class="shot-lbl" id="shot-cl">Label “klasik” untuk</span>
+          <div class="chips" role="radiogroup" aria-labelledby="shot-cl"></div></div>
+        <div class="shot-grid" role="group" aria-label="Terisi otomatis saat membuat acara">
+          <span class="shot-lbl">Terisi otomatis saat membuat acara</span>
+          ${SHOT_TYPES.map(([id, n]) => `<label>${n}<input type="number" name="shot_${id}" min="1" max="500" required value="${shots.types[id]}" /></label>`).join("")}
+          <label>Lainnya<input type="number" name="shot_default" min="1" max="500" required value="${shots.default}" /></label>
+        </div>
+        <p class="hint">Pembuat acara tetap bisa menggantinya. Angka awal menentukan harga pertama yang mereka lihat. Acara yang sudah dibuat tidak berubah.</p>
+      </fieldset>
+
           <select name="storage_backend">
             <option value="supabase" ${s.storage_backend !== "r2" ? "selected" : ""}>Supabase Storage</option>
             <option value="r2" ${s.storage_backend === "r2" ? "selected" : ""}>Cloudflare R2</option>
@@ -1929,10 +1948,29 @@ async function pengaturan(body) {
     email_daily_cap: Number(f.email_daily_cap.value),
   });
   // Tandai kuota yang dipakai foto baru, ikut pilihan lokasi
+  // Pilihan cepat potretan: angka yang diketik langsung menjadi pilihan label klasik
+  let classic = shots.classic;
+  const shotErr = view.querySelector("#shot-err"), clBox = view.querySelector(".shot-classic .chips");
+  const drawClassic = () => {
+    const list = parsePresets(f.shot_presets.value);
+    shotErr.hidden = Boolean(list); shotErr.textContent = list ? "" : "Isi 1 sampai 8 angka antara 1 dan 500, misalnya 12, 24, 36.";
+    f.shot_presets.toggleAttribute("aria-invalid", !list);
+    if (!list) return;
+    if (!list.includes(classic)) classic = null;
+    clBox.innerHTML = [...list, null].map((v) => `<button type="button" class="chip" role="radio" data-classic="${v ?? ""}" aria-checked="${v === classic}" aria-pressed="${v === classic}">${v ?? "Tanpa label"}</button>`).join("");
+  };
+  drawClassic();
+  f.shot_presets.addEventListener("input", drawClassic);
+  clBox.onclick = (e) => {
+    const b = e.target.closest("[data-classic]"); if (!b) return;
+    classic = b.dataset.classic ? Number(b.dataset.classic) : null;
+    drawClassic(); clBox.querySelector('[aria-checked="true"]').focus();
+  };
   const syncQuota = () => view.querySelectorAll("[data-quota]").forEach((l) => l.classList.toggle("active", l.dataset.quota === f.storage_backend.value));
   f.storage_backend.addEventListener("change", syncQuota);
   syncQuota();
   // R2: status Worker dan pemindahan foto lama
+    shot_options: { presets: parsePresets(f.shot_presets.value), classic, default: Number(f.shot_default.value), types: Object.fromEntries(SHOT_TYPES.map(([id]) => [id, Number(f[`shot_${id}`].value)])) },
   const statusEl = view.querySelector(".r2-status");
   const migrateBtn = view.querySelector('[data-act="migrate"]');
   let r2ok = false;
@@ -1972,7 +2010,9 @@ async function pengaturan(body) {
   view.onsubmit = async (e) => {
     e.preventDefault();
     const next = read();
-    const changed = Object.keys(next).filter((k) => (s[k] ?? null) !== next[k]);
+    if (!next.shot_options.presets) { const d = view.querySelector(".shot-set"); d.classList.add("open"); f.shot_presets.focus(); return; }
+    const same = (a, b) => (b && typeof b === "object" ? JSON.stringify(a) === JSON.stringify(b) : a === b);
+    const changed = Object.keys(next).filter((k) => !same(s[k] ?? null, next[k]));
     if (!changed.length) { toast("Tidak ada perubahan."); return; }
     if (next.storage_backend === "r2" && s.storage_backend !== "r2" && !r2ok) { toast("Worker R2 belum siap. Lengkapi pemasangan dulu (README bagian R2)."); return; }
     if (!(await changesDialog(changed.map((k) => [SETTING_LABELS[k] || k, settingText(k, s[k]), settingText(k, next[k])])))) return;
@@ -1986,6 +2026,9 @@ async function pengaturan(body) {
   };
 }
 
+    f.shot_presets.value = SHOT_DEFAULTS.presets.join(", "); classic = SHOT_DEFAULTS.classic; drawClassic();
+    f.shot_default.value = SHOT_DEFAULTS.default;
+    for (const [id] of SHOT_TYPES) f[`shot_${id}`].value = SHOT_DEFAULTS.types[id];
 // Nilai bawaan di supabase/v2.sql (app_settings)
 const SETTING_DEFAULTS = {
   max_shots_limit: 100, max_members_limit: 300, storage_quota_mb: 1024, r2_quota_mb: 10240,
@@ -2002,7 +2045,7 @@ const SETTING_LABELS = {
   jpeg_quality: "Kualitas JPEG", default_film: "Efek film bawaan", flash_enabled: "Tombol flash",
   mirror_preview: "Cermin jendela bidik", mirror_photo: "Cermin hasil foto",
   storage_backend: "Lokasi foto baru", vapid_public_key: "Kunci VAPID",
-  email_enabled: "Notifikasi email", email_daily_cap: "Batas email per hari",
+  email_enabled: "Notifikasi email", email_daily_cap: "Batas email per hari", shot_options: "Potretan per peserta",
 };
 function settingText(k, v) {
   if (k === "storage_backend") return v === "r2" ? "Cloudflare R2" : "Supabase Storage";
@@ -2024,7 +2067,9 @@ function changesDialog(rows) {
         <ul class="changes">${rows.map(([l, a, b]) => `<li><span>${esc(l)}</span><span><s>${esc(a)}</s> → <b>${esc(b)}</b></span></li>`).join("")}</ul>
         <div class="dialog-actions">
           <button class="btn ghost" data-act="no">Batal</button>
+const shotText = (o) => `${o.presets.map((v) => (v === o.classic ? `${v} klasik` : v)).join(", ")}; awal ${[...SHOT_TYPES.map(([id, n]) => `${n} ${o.types[id]}`), `Lainnya ${o.default}`].join(", ")}`;
           <button class="btn primary" data-act="yes" autofocus>Simpan</button>
+  if (k === "shot_options") return shotText(v);
         </div>
       </div>`, { onClose: () => resolve(ok) });
     box.querySelector('[data-act="no"]').onclick = close;
@@ -2084,6 +2129,7 @@ function describe(r) {
     case "bayar_acara": return `membayar ${rp(d.amount)} untuk acara “${d.name || t}” (${d.kind === "upgrade" ? "upgrade" : "baru"} ${d.unlimited ? "Unlimited" : `${d.guests} tamu × ${d.shots}`}${d.keep_days ? `, simpan ${d.keep_days} hari` : ""}, ${d.order})`;
     case "refund_acara": return `pengembalian dana ${rp(d.amount)} untuk acara “${d.name || t}” (${d.order})`;
     case "kode_promo": return `menyimpan kode promo ${r.target}`;
+    case "shot_options": return `pilihan potretan ${shotText(shotOptions({ shot_options: v }))}`;
     case "ubah_status_bayar": return `mengubah status bayar acara “${t}” menjadi ${({ free: "gratis", draft: "draf", paid: "lunas" })[d.status] || d.status}`;
     case "hapus_acara": return `menghapus acara “${d.name || t}”${d.files !== undefined ? ` (${d.files} file)` : ""}`;
     case "ganti_kode": return `mengganti kode undangan acara “${t}”`;

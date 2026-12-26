@@ -465,7 +465,7 @@ export default {
   "Jumlah tamu": "Number of guests",
   "Isi roll per tamu": "Roll size per guest",
   "potretan": "shots",
-  "27 · klasik": "27 · classic",
+  "{n} · klasik": "{n} · classic",
   "Total untuk acaramu": "Total for your event",
   "Buat acara dengan pengaturan ini": "Create an event with these settings",
   "Bisa tambah tamu atau potretan nanti, cukup bayar selisihnya.": "You can add guests or shots later and just pay the difference.",

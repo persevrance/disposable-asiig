@@ -4,11 +4,12 @@
 import { t, locale } from "./i18n.js";
 import { supabase, rpc, friendly } from "./supabase.js";
 import { rp, shotsCap, estimate } from "./price.js";
+import { shotPresets } from "./shots.js";
 import { priceLines, totalBar, bindTotalBar, setTotal, money, sizeField, bindSizeFields, shotsInfo, guestsInfo, infoHtml, keepChoices } from "./price-view.js";
 import { esc, toast, modal, keepPlace, fmtRange, fmtDate, toLocalInput, fromLocalInput, ICON } from "./ui.js";
 
-// Pilihan cepat jatah potretan dan jumlah tamu, sama dengan buat acara
-const R_PRESETS = [12, 24, 27, 36, 50], G_PRESETS = [25, 50, 100, 150, 200, 300, 500];
+// Pilihan cepat jumlah tamu
+const G_PRESETS = [25, 50, 100, 150, 200, 300, 500];
 
 let cfgCache = null;
 export async function priceSettings(force = false) {
@@ -419,7 +420,7 @@ export async function openUpgrade(ev, { members = null, onPaid, onClose } = {}) 
           ${st.unlimited ? "" : sizeField({ key: "guests", label: "Jumlah tamu", value: st.guests, min: ev.max_members, max: cfg.max_members_limit,
             presets: G_PRESETS.filter((v) => v > ev.max_members && v <= cfg.max_members_limit).slice(0, 4).map((v) => [v]), info: infoHtml(guestsInfo(cfg, st.guests, st.shots)) })
           + sizeField({ key: "shots", label: "Potretan per tamu", value: st.shots, min: ev.max_shots, max: cap,
-            presets: R_PRESETS.filter((v) => v > ev.max_shots && v <= cap).map((v) => [v]), info: infoHtml(shotsInfo(cfg, st.shots)), hint: "Tambahan potretan berlaku juga untuk tamu yang sudah masuk." })}
+            presets: shotPresets(cfg, cap, ev.max_shots), info: infoHtml(shotsInfo(cfg, st.shots)), hint: "Tambahan potretan berlaku juga untuk tamu yang sudah masuk." })}
           <button type="button" class="up-unl" role="switch" data-act="unl" aria-checked="${st.unlimited}">
             <span><b>Unlimited tamu & potretan</b><small>${rp(cfg.price_unlimited)} · tanpa diskon & promo · album dibuka setelah acara selesai</small></span>
             <span class="switch bare" aria-hidden="true"><span class="knob"></span></span></button>`)}

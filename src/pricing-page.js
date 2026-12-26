@@ -2,12 +2,12 @@
 // dan rumus src/price.js, jadi selalu sama dengan yang ditagih saat membuat acara.
 import { supabase, rpc, friendly } from "./supabase.js";
 import { rp, shotsCap, estimate } from "./price.js";
+import { shotOptions, shotPresets } from "./shots.js";
 import { priceLines, shotsInfo, guestsInfo, infoHtml, keepLine, keepChoices, durationLine, money } from "./price-view.js";
 import { el, esc, toast, brandLockup } from "./ui.js";
 import { t, langSwitch, bindLangSwitch } from "./i18n.js";
 
 const G_PRESETS = [5, 25, 50, 100, 200, 300];
-const R_PRESETS = [[12, "12"], [24, "24"], [27, "27 · klasik"], [36, "36"], [50, "50"]];
 
 export async function renderPricing(setView, { loggedIn }) {
   const view = el(`
@@ -40,7 +40,7 @@ export async function renderPricing(setView, { loggedIn }) {
   catch (e) { view.querySelector(".pr-body").innerHTML = `<p class="hint">${esc(friendly(e))}</p>`; return; }
   view.querySelector(".pr-lead").textContent = t("Tentukan sendiri jumlah tamu dan isi roll filmnya. Bayar sekali per acara, tanpa langganan. Sampai {n} tamu gratis.", { n: cfg.free_guests });
   const maxG = Math.min(cfg.max_members_limit, 2000), maxR = shotsCap(cfg);
-  const st = { g: Math.min(50, maxG), r: Math.min(24, maxR), unlimited: false, keepDays: cfg.keep_free_days, days: 0 };
+  const st = { g: Math.min(50, maxG), r: Math.min(shotOptions(cfg).default, maxR), unlimited: false, keepDays: cfg.keep_free_days, days: 0 };
 
   view.querySelector(".pr-body").innerHTML = `
     <section class="pr-calc">
@@ -58,7 +58,7 @@ export async function renderPricing(setView, { loggedIn }) {
         <div class="pr-field" data-size-only>
           <div class="pr-row"><label for="pr-r">${t("Isi roll per tamu")}</label><span><output class="pr-big" data-out="r"></output> <small>${t("potretan")}</small></span></div>
           <input id="pr-r" type="range" min="1" max="${maxR}" step="1" />
-          <div class="chips" role="group" aria-label="${t("Isi roll per tamu")}">${R_PRESETS.filter(([v]) => v <= maxR).map(([v, l]) => `<button type="button" class="chip" data-r="${v}">${esc(t(l))}</button>`).join("")}</div>
+          <div class="chips" role="group" aria-label="${t("Isi roll per tamu")}">${shotPresets(cfg, maxR).map(([v, l]) => `<button type="button" class="chip" data-r="${v}">${esc(l)}</button>`).join("")}</div>
           <div class="pi" data-info="r"></div>
         </div>
         <div class="pr-field">
