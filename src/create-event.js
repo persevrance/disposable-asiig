@@ -52,12 +52,12 @@ export async function renderCreate(setView, { me } = {}) {
   if (gate && !gate.bypass && gate.mode === "closed") { location.hash = back; creationClosedDialog(gate); return; }
   if (quota?.limit != null && quota.used >= quota.limit) {
     location.hash = back;
-    confirmDialog({ title: "Batas acara habis", text: `Anda sudah membuat ${quota.used} dari ${quota.limit} acara. Hubungi superadmin untuk menambahnya.`, ok: "Mengerti", cancel: "Tutup" });
+    confirmDialog({ title: "Batas acara habis", text: `Kamu sudah membuat ${quota.used} dari ${quota.limit} acara. Hubungi superadmin untuk menambahnya.`, ok: "Mengerti", cancel: "Tutup" });
     return;
   }
   if (quota?.storage_limit_mb && Number(quota.storage_bytes) >= quota.storage_limit_mb * 1048576) {
     location.hash = back;
-    confirmDialog({ title: "Kuota storage penuh", text: `Acara Anda memakai ${fmtBytes(quota.storage_bytes)} dari ${fmtBytes(quota.storage_limit_mb * 1048576)}. Hapus acara lama atau hubungi superadmin.`, ok: "Mengerti", cancel: "Tutup" });
+    confirmDialog({ title: "Kuota storage penuh", text: `Acaramu memakai ${fmtBytes(quota.storage_bytes)} dari ${fmtBytes(quota.storage_limit_mb * 1048576)}. Hapus acara lama atau hubungi superadmin.`, ok: "Mengerti", cancel: "Tutup" });
     return;
   }
   const isAdmin = Boolean(gate?.bypass); // hanya superadmin yang bisa menunjuk pembuat acara

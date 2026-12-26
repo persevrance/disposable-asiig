@@ -14,17 +14,17 @@ export async function openPrivacy() {
   const { box, close } = modal(`
     <form class="dialog privacy">
       <h3>${t("Data & privasi")}</h3>
-      <p>${t("Minta foto Anda dihapus dari sebuah acara, atau hapus akun beserta semua foto dan ucapan Anda. Permintaan diproses admin, biasanya dalam 3 hari kerja.")}</p>
+      <p>${t("Minta fotomu dihapus dari sebuah acara, atau hapus akun beserta semua foto dan ucapanmu. Permintaan diproses admin, biasanya dalam 3 hari kerja.")}</p>
       <div class="radio-list">
         <label class="radio"><input type="radio" name="kind" value="photos" ${joined.length ? "checked" : "disabled"} />
-          <span><b>${t("Hapus foto saya di satu acara")}</b><small>${t("Foto dan ucapan Anda di acara itu dihapus. Akun tetap ada.")}</small></span></label>
+          <span><b>${t("Hapus foto saya di satu acara")}</b><small>${t("Foto dan ucapanmu di acara itu dihapus. Akun tetap ada.")}</small></span></label>
         <label class="radio"><input type="radio" name="kind" value="account" ${joined.length ? "" : "checked"} />
-          <span><b>${t("Hapus akun saya")}</b><small>${t("Akun, semua foto, unduhan, dan ucapan Anda dihapus permanen.")}</small></span></label>
+          <span><b>${t("Hapus akun saya")}</b><small>${t("Akun, semua foto, unduhan, dan ucapanmu dihapus permanen.")}</small></span></label>
       </div>
       <label class="pv-event">${t("Acara")}
         <select name="event">${joined.map((e) => `<option value="${e.event_id}">${esc(e.name)}</option>`).join("")}</select></label>
       <label>${t("Catatan (opsional)")} <textarea name="note" rows="2" maxlength="500"></textarea></label>
-      ${reqs.length ? `<div class="pv-history"><b>${t("Permintaan Anda")}</b><ul>${reqs.map((r) => `
+      ${reqs.length ? `<div class="pv-history"><b>${t("Permintaanmu")}</b><ul>${reqs.map((r) => `
         <li><span>${r.kind === "account" ? t("Hapus akun") : t("Hapus foto di {e}", { e: esc(r.event_name || "-") })}</span>
           <span class="tag ${r.status === "done" ? "ok" : r.status === "rejected" ? "bad" : "warn"}">${t(STATUS[r.status])}</span>
           <small>${esc(fmtDate(r.created_at))}${r.reply ? ` · ${esc(r.reply)}` : ""}</small></li>`).join("")}</ul></div>` : ""}
@@ -45,7 +45,7 @@ export async function openPrivacy() {
       await rpc("request_data_deletion", {
         p_kind: kind, p_event: kind === "photos" ? f.elements.event.value : null, p_note: f.elements.note.value,
       });
-      toast(t("Permintaan terkirim. Anda bisa melihat statusnya di sini."), 5000);
+      toast(t("Permintaan terkirim. Kamu bisa melihat statusnya di sini."), 5000);
       close();
     } catch (err) { toast(friendly(err)); }
   };

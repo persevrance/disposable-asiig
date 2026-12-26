@@ -18,12 +18,31 @@ function channel(eventId) {
   let c = channels.get(eventId);
   if (c) return c;
   c = { ready: false, listeners: new Set() };
-  c.ch = supabase.channel(`album:${eventId}`, { config: { broadcast: { self: false } } })
-    .on("broadcast", { event: "ping" }, (msg) => c.listeners.forEach((fn) => fn(msg.payload || {})))
-    .subscribe((state) => { c.ready = state === "SUBSCRIBED"; c.listeners.forEach((fn) => fn({ state })); });
+  connect(c, eventId);
   channels.set(eventId, c);
   return c;
 }
+function connect(c, eventId) {
+  c.ch = supabase.channel(`album:${eventId}`, { config: { broadcast: { self: false } } })
+    .on("broadcast", { event: "ping" }, (msg) => c.listeners.forEach((fn) => fn(msg.payload || {})))
+    .subscribe((state) => { c.ready = state === "SUBSCRIBED"; c.listeners.forEach((fn) => fn({ state })); });
+}
+
+// Halaman tidak dilihat lebih dari 30 detik: lepas sambungan, supaya jatah koneksi serentak
+// dipakai tamu yang benar-benar melihat album. Saat dibuka lagi: sambung dan muat yang tertinggal.
+let paused = false, pauseTimer = 0;
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => {
+  clearTimeout(pauseTimer);
+  if (document.hidden) {
+    pauseTimer = setTimeout(() => {
+      paused = true;
+      for (const c of channels.values()) { c.ready = false; supabase.removeChannel(c.ch); }
+    }, 30000);
+  } else if (paused) {
+    paused = false;
+    for (const [id, c] of channels) { connect(c, id); for (const kind of ["photo", "message"]) c.listeners.forEach((fn) => fn({ kind })); }
+  }
+});
 
 // Dengarkan ping; fn({ kind }) untuk ping, fn({ state }) saat status sambungan berubah.
 export function onAlbumPing(eventId, fn) {

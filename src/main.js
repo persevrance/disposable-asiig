@@ -50,25 +50,6 @@ async function resolveSlugPath() {
   history.replaceState(null, "", "/" + location.search + location.hash);
 }
 
-// ---------- Acara yang dimasuki dengan kode DI PERANGKAT INI ----------
-// Keanggotaan tersimpan per akun di server, tetapi beranda hanya menampilkan
-// acara yang kodenya sudah dimasukkan di perangkat ini (dan acara milik sendiri).
-// Daftar ini dihapus saat keluar, jadi login berikutnya perlu kode lagi.
-const joinedKey = () => `joined:${session?.user?.id}`;
-function joinedHere() {
-  try { return JSON.parse(localStorage.getItem(joinedKey()) || "[]"); } catch { return []; }
-}
-function rememberJoined(id) {
-  try {
-    const list = joinedHere().filter((x) => x !== id);
-    list.unshift(id);
-    localStorage.setItem(joinedKey(), JSON.stringify(list.slice(0, 50)));
-  } catch { /* penyimpanan diblokir: acara tetap bisa dibuka lewat kode */ }
-}
-function forgetJoined() {
-  try { localStorage.removeItem(joinedKey()); } catch { /* abaikan */ }
-}
-
 // Link langsung ke halaman acara (mis. link album) harus bertahan melewati login Google,
 // yang selalu kembali ke halaman utama.
 const PENDING_HASH = "pendingHash";
@@ -147,9 +128,17 @@ function renderLogin() {
 }
 
 // ---------- Persetujuan sebelum masuk acara ----------
-async function renderJoin(code) {
-  let ev = null;
-  try { ev = (await rpc("event_preview", { p_code: code }))[0] || null; } catch { /* tampilkan tanpa pratinjau */ }
+async function renderJoin(code, ev = null) {
+  if (!ev) {
+    try {
+      ev = (await rpc("event_preview", { p_code: code }))[0] || null;
+      if (!ev) { // kode salah: jangan tampilkan undangan yang tampak sah
+        localStorage.removeItem("pendingCode");
+        await renderHome();
+        return showCodeError(code);
+      }
+    } catch { /* offline: tampilkan tanpa pratinjau */ }
+  }
   const cover = ev?.cover_path ? ` style="background-image:url('${esc(coverUrl(ev.cover_path))}')"` : "";
   setView(el(`
     <main class="join">
@@ -165,7 +154,7 @@ async function renderJoin(code) {
           ${ev?.starts_at || ev?.ends_at ? `<span>${esc(fmtRange(ev.starts_at, ev.ends_at))}</span>` : ""}
         </div>
         ${ev?.welcome_text ? `<p class="welcome">${esc(ev.welcome_text)}</p>` : ""}
-        ${ev && !ev.is_open ? `<p class="hint">${t("Pemotretan acara ini sudah ditutup, tetapi Anda masih bisa melihat album.")}</p>` : ""}
+        ${ev && !ev.is_open ? `<p class="hint">${t("Pemotretan acara ini sudah ditutup, tetapi kamu masih bisa melihat album.")}</p>` : ""}
         ${ev?.is_open && ev.lock_until_start && ev.starts_at && new Date(ev.starts_at) > new Date()
           ? `<p class="join-wait">${ICON.clock}<span>${t("Kamera aktif dalam")} <b></b></span></p>` : ""}
         <ul class="join-rules">
@@ -195,7 +184,6 @@ async function renderJoin(code) {
     e.currentTarget.disabled = true;
     try {
       const id = await rpc("join_event", { p_code: code });
-      rememberJoined(id);
       localStorage.removeItem("pendingCode");
       location.hash = `#/e/${id}`;
     } catch (err) {
@@ -207,7 +195,18 @@ async function renderJoin(code) {
   };
 }
 
-// ---------- Beranda: isian kode sebagai fokus, lalu acara di perangkat ini ----------
+function showCodeError(code) {
+  const input = app.querySelector("#join-code"), hint = app.querySelector("#join-hint");
+  if (!input) return;
+  input.value = code;
+  input.setAttribute("aria-invalid", "true");
+  hint.classList.add("field-error");
+  hint.textContent = t("Kode {k} tidak ditemukan. Cek lagi hurufnya, atau minta kode baru ke penyelenggara.", { k: code });
+  input.oninput = () => { input.removeAttribute("aria-invalid"); hint.classList.remove("field-error"); hint.textContent = t("6 huruf atau angka dari penyelenggara"); };
+  input.focus(); input.select();
+}
+
+// ---------- Beranda: isian kode sebagai fokus, lalu acara akun ini ----------
 async function renderHome() {
   const meta = session.user.user_metadata || {};
   const fullName = meta.full_name || meta.name || session.user.email.split("@")[0];
@@ -226,7 +225,7 @@ async function renderHome() {
         <label for="join-code">${t("Kode acara")}</label>
         <input id="join-code" class="code-input" name="code" placeholder="ABC123" maxlength="12" aria-describedby="join-hint"
                autocapitalize="characters" autocomplete="off" spellcheck="false" required />
-        <span id="join-hint" class="hint">${t("6 huruf atau angka dari penyelenggara")}</span>
+        <span id="join-hint" class="hint" aria-live="polite">${t("6 huruf atau angka dari penyelenggara")}</span>
         <button class="btn primary lp-big">${t("Gabung")}</button>
         <span class="home-scan">${ICON.scan}<span>${t("atau scan QR dengan kamera HP")}</span></span>
       </form>
@@ -234,7 +233,7 @@ async function renderHome() {
         <h2>${t("Acaramu")}</h2>
         <div class="events"></div>
       </section>
-      <div class="events-empty empty-home" hidden><p>${t("Belum ada acara di perangkat ini.")}<br>${t("Masukkan kode di atas untuk mulai memotret.")}</p></div>
+      <div class="events-empty empty-home" hidden><p>${t("Belum ada acara.")}<br>${t("Masukkan kode di atas untuk mulai memotret.")}</p></div>
       <div class="req-slot"></div>
       <p class="home-create" hidden>${t("Mau bikin acara sendiri?")} <a class="linklike" href="#/buat" data-act="create">${t("Buat acara")}</a></p>
     </main>`);
@@ -265,14 +264,20 @@ async function renderHome() {
       const left = (await queue.mine().catch(() => [])).length;
       if (left && !(await confirmDialog({
         title: t("Masih ada foto yang belum terkirim"),
-        text: t("{n} foto masih tersimpan di HP ini dan baru terkirim setelah Anda login lagi dengan akun yang sama.", { n: left }),
+        text: t("{n} foto masih tersimpan di HP ini dan baru terkirim setelah kamu login lagi dengan akun yang sama.", { n: left }),
         ok: t("Tetap keluar"), danger: true }))) return;
       logout();
     };
   };
-  view.querySelector("form.home-join").onsubmit = (e) => {
+  view.querySelector("form.home-join").onsubmit = async (e) => {
     e.preventDefault();
-    renderJoin(e.target.elements.code.value.trim().toUpperCase());
+    const code = e.target.elements.code.value.trim().toUpperCase(), btn = e.target.querySelector("button.primary");
+    btn.disabled = true;
+    try {
+      const ev = (await rpc("event_preview", { p_code: code }))[0];
+      if (ev) renderJoin(code, ev); else showCodeError(code);
+    } catch (err) { toast(friendly(err)); }
+    btn.disabled = false;
   };
   // Buat acara: pembuat acara langsung ke wizard; yang lain mengajukan diri (atau melihat status pengajuan)
   let canCreate = false, request = null;
@@ -287,7 +292,7 @@ async function renderHome() {
   const startCreate = (e) => {
     if (canCreate) { if (!e) location.hash = "#/buat"; return; }   // klik tautan: biarkan menuju #/buat
     e?.preventDefault();
-    if (request?.status === "open") toast(t("Pengajuan Anda masih ditinjau."));
+    if (request?.status === "open") toast(t("Pengajuanmu masih ditinjau."));
     else openCreatorRequest({ prev: request, onDone: refreshRequest });
   };
   createBtn.onclick = startCreate;
@@ -302,8 +307,8 @@ async function renderHome() {
     showRequest();
     // Datang dari tombol "Buat acara" di halaman depan: lanjutkan maksudnya setelah login
     if (takeIntent() === "create") startCreate();
-    const here = joinedHere();
-    const shown = events.filter((ev) => ev.is_owner || here.includes(ev.event_id));
+    // Semua acara akun ini, juga yang dimasuki dari HP lain: tamu bisa kembali ke album kapan saja
+    const shown = events;
     view.querySelector(".home-events").hidden = !shown.length;
     view.querySelector(".events-empty").hidden = shown.length > 0;
     // Peringatan: acara milik sendiri yang belum dibayar
@@ -327,7 +332,7 @@ async function renderHome() {
       }
       const left = Math.max(0, ev.max_shots - ev.shots_used);
       const photos = ev.photos ? ` · ${t("{n} foto", { n: ev.photos })}` : "";
-      const sub = ev.is_owner && !ev.shots_used ? t("Acara Anda") + photos
+      const sub = ev.is_owner && !ev.shots_used ? t("Acaramu") + photos
         : !ev.is_open ? t("Album terbuka") + photos
         : left > 0 ? t("{n} potretan tersisa", { n: left }) : t("Film habis · lihat album");
       const tag = ev.is_open ? `<span class="tag ok">${t("Berlangsung")}</span>` : `<span class="tag hot">${t("Album")}</span>`;
@@ -397,7 +402,7 @@ async function renderEvent(eventId, tab) {
     toast(friendly(e));
   }
   if (!status) {
-    toast(t("Acara tidak ditemukan atau Anda bukan peserta."));
+    toast(t("Acara tidak ditemukan atau kamu bukan peserta."));
     location.hash = "#/";
     return;
   }
@@ -405,8 +410,6 @@ async function renderEvent(eventId, tab) {
   // Draf belum dibayar: pemilik tidak bisa membuka acara, hanya halaman penyelesaian pembayaran.
   // Superadmin tetap bisa masuk (mis. untuk menandai lunas manual dari Panel).
   if (status.pay_status === "draft" && !status.is_admin) return renderPayGate(status);
-  // Acara yang dibuka lewat link di perangkat ini ikut tampil di beranda
-  if (status.is_member) rememberJoined(eventId);
   if (tab === "layar") {
     if (!status.can_manage) { location.hash = `#/e/${eventId}/album`; return; }
     const box = el(`<main class="show-wrap"></main>`);
@@ -483,14 +486,27 @@ async function route() {
   return renderHome();
 }
 
-// ---------- Keluar, dan batas sesi login 12 jam ----------
+// ---------- Keluar, dan batas sesi login ----------
 async function logout() {
-  forgetJoined();
   await clearThumbCache();
   await supabase.auth.signOut();
 }
 
-const SESSION_MAX_MS = 12 * 60 * 60 * 1000;
+// Pembuat acara dan superadmin bisa menghapus acara dan melihat data peserta: login ulang tiap
+// 12 jam. Tamu tetap login 30 hari supaya mudah kembali ke album dan thumbnail di HP terpakai lagi.
+// Beban server tidak bergantung pada status login, tetapi pada halaman yang terbuka; itu dijeda
+// saat halaman tidak dilihat (whileVisible di ui.js, realtime.js).
+const HOUR = 60 * 60 * 1000;
+const STAFF_SESSION_MS = 12 * HOUR, GUEST_SESSION_MS = 30 * 24 * HOUR;
+async function sessionLimit() {
+  const key = `role:${session.user.id}`;
+  let role = null;
+  try {
+    role = (await rpc("my_role")) || "guest";
+    try { localStorage.setItem(key, role); } catch { /* abaikan */ }
+  } catch { try { role = localStorage.getItem(key); } catch { /* abaikan */ } } // offline: peran terakhir
+  return role === "superadmin" || role === "creator" ? STAFF_SESSION_MS : GUEST_SESSION_MS;
+}
 let expiryTimer = 0, expiring = false;
 // Waktu login asli: klaim amr di access token (tetap sama walau token di-refresh),
 // cadangannya user.last_sign_in_at
@@ -503,13 +519,16 @@ function loginTime(s) {
   const at = Date.parse(s?.user?.last_sign_in_at || "");
   return Number.isFinite(at) ? at : null;
 }
-// Keluar otomatis bila sudah login 12 jam atau lebih; kalau belum, jadwalkan pemeriksaan berikutnya.
+// Keluar otomatis bila batas sesi lewat; kalau belum, jadwalkan pemeriksaan berikutnya.
 // Dipanggil saat mulai, saat sesi berubah, dan saat tab kembali terlihat (timer tidur saat HP terkunci).
 async function checkSessionAge() {
   clearTimeout(expiryTimer);
   const at = session && loginTime(session);
   if (!at || expiring) return false;
-  const left = at + SESSION_MAX_MS - Date.now();
+  const age = Date.now() - at;
+  const max = age < STAFF_SESSION_MS ? STAFF_SESSION_MS : await sessionLimit(); // peran hanya ditanya bila perlu
+  if (!session) return false;
+  const left = max - age;
   if (left > 0) {
     expiryTimer = setTimeout(checkSessionAge, Math.min(left + 1000, 2 ** 31 - 1));
     return false;
@@ -518,7 +537,7 @@ async function checkSessionAge() {
   try {
     await flushQueue().catch(() => {});   // kirim dulu potretan yang masih antre selagi sesi masih ada
     await logout();
-    toast(t("Sesi login berakhir setelah 12 jam. Silakan login lagi."), 6000);
+    toast(t("Sesi login berakhir. Silakan login lagi."), 6000);
   } finally { expiring = false; }
   return true;
 }

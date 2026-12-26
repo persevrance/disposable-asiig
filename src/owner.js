@@ -123,7 +123,7 @@ export async function renderPanel(root, status, { reload, home }) {
   const when = fmtRange(status.starts_at, status.ends_at);
   const view = el(`
     <section class="panel">
-      ${status.is_admin && !status.is_owner ? `<p class="pill admin-pill">Anda mengelola acara ini sebagai superadmin</p>` : ""}
+      ${status.is_admin && !status.is_owner ? `<p class="pill admin-pill">Kamu mengelola acara ini sebagai superadmin</p>` : ""}
       ${
         status.pay_status === "draft"
           ? `
@@ -159,7 +159,7 @@ export async function renderPanel(root, status, { reload, home }) {
                 : ""
           }
         </div>
-        <h2 class="status-name">${esc(status.name)}</h2>
+        <h1 class="status-name">${esc(status.name)}</h1>
         <div class="status-stats">
           <div class="sstat"><b><span data-s="members">–</span><small>/${status.unlimited ? "∞" : status.max_members}</small></b><span>peserta</span></div>
           <div class="sstat"><b data-s="photos">–</b><span>foto</span></div>
@@ -222,7 +222,7 @@ export async function renderPanel(root, status, { reload, home }) {
       </div>
 
       <div class="subpanel" data-tab="peserta" role="tabpanel" hidden>
-        <div class="funnel-card"><span class="fc-title">Funnel tamu</span><div class="funnel" aria-label="Perjalanan peserta"></div></div>
+        <div class="funnel-card"><span class="fc-title">Perjalanan tamu</span><div class="funnel" aria-label="Perjalanan tamu"></div></div>
         <div class="member-tools">
           <input type="search" placeholder="Cari nama atau email" aria-label="Cari peserta" data-act="member-search" />
           <button class="btn small" data-act="member-csv">${ICON.download} Laporan (CSV)</button>
@@ -426,6 +426,7 @@ export async function renderPanel(root, status, { reload, home }) {
 
   // --- sub-tab ---
   function selectTab(name) {
+    view.dataset.tab = name; // HP: kepala panel diringkas selain di tab Undangan (brand.css)
     view
       .querySelectorAll(".subtabs [role=tab]")
       .forEach((b) =>
@@ -865,7 +866,7 @@ export async function renderPanel(root, status, { reload, home }) {
     if (
       !(await confirmDialog({
         title: `Cabut ${m.name} sebagai pembuat acara?`,
-        text: "Acara ini kembali menjadi milik Anda. Ia tetap menjadi peserta, tetapi tidak bisa mengelola acara ini lagi. Perannya untuk membuat acara sendiri tidak berubah.",
+        text: "Acara ini kembali menjadi milikmu. Ia tetap menjadi peserta, tetapi tidak bisa mengelola acara ini lagi. Perannya untuk membuat acara sendiri tidak berubah.",
         ok: "Cabut",
       }))
     )

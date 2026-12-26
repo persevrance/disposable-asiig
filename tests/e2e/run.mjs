@@ -42,7 +42,7 @@ const online = async (pg, st) => { st.on = false; await pg.evaluate(() => dispat
 const T = { S, ok, phone, bodyText, shots, offline, online, uid, launch, BASE };
 
 try {
-  for (const f of ["foto-offline"]) {
+  for (const f of ["foto-offline", "tamu", "tampilan"]) {
     console.log(`\n== ${f}`);
     await (await import(`./${f}.mjs`)).default(T);
   }

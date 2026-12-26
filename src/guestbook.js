@@ -3,7 +3,7 @@
 import { rpc, friendly } from "./supabase.js";
 import { uploadVoice, voiceUrls, removeVoices } from "./storage.js";
 import { onAlbumPing, pingAlbum } from "./realtime.js";
-import { el, esc, toast, fmtDate, confirmDialog, ICON } from "./ui.js";
+import { el, esc, toast, fmtDate, confirmDialog, ICON, whileVisible } from "./ui.js";
 import { t } from "./i18n.js";
 
 const MAX_SECS = 60;
@@ -162,7 +162,7 @@ export async function renderGuestbook(root, status) {
     catch (e) { list.replaceChildren(el(`<p class="hint">${esc(friendly(e))}</p>`)); return; }
     const mine = rows.filter((r) => r.is_mine).length;
     const left = Math.max(0, MAX_MSG - mine);
-    view.querySelector(".gb-left").textContent = left ? t("Sisa {n} ucapan dari {max}", { n: left, max: MAX_MSG }) : t("Anda sudah mengirim {max} ucapan.", { max: MAX_MSG });
+    view.querySelector(".gb-left").textContent = left ? t("Sisa {n} ucapan dari {max}", { n: left, max: MAX_MSG }) : t("Kamu sudah mengirim {max} ucapan.", { max: MAX_MSG });
     view.querySelector(".gb-count").textContent = t("{n} ucapan untuk {name}", { n: rows.length, name: status.name });
     form.querySelector('[data-act="send"]').disabled = !left;
     if (!rows.length) { list.replaceChildren(el(`<div class="empty-home"><div class="logo">${ICON.chat}</div><p>${t("Belum ada ucapan. Jadilah yang pertama!")}</p></div>`)); return; }
@@ -201,6 +201,6 @@ export async function renderGuestbook(root, status) {
     if (m.kind !== "message") return;
     clearTimeout(wait); wait = setTimeout(load, 1500);
   });
-  const timerId = setInterval(load, 60000);
-  return () => { off(); clearInterval(timerId); clearTimeout(wait); if (recorder) stopRec(); stream?.getTracks().forEach((tr) => tr.stop()); };
+  const stopPoll = whileVisible(load, 60000);
+  return () => { off(); stopPoll(); clearTimeout(wait); if (recorder) stopRec(); stream?.getTracks().forEach((tr) => tr.stop()); };
 }

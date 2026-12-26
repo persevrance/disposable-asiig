@@ -59,8 +59,8 @@ export function landingHtml({ code, shareLink }) {
           <button type="button" class="lp-link" data-scroll="lp-fitur">${t("Fitur")}</button>
           <a class="lp-link" href="#/harga">${t("Harga")}</a>
           ${langSwitch()}
-          <button type="button" class="btn lp-outline" data-act="google">${t("Masuk")}</button>
         </nav>
+        <button type="button" class="btn lp-outline" data-act="google">${t("Masuk")}</button>
       </header>
 
       <section class="lp-hero">
@@ -78,7 +78,7 @@ export function landingHtml({ code, shareLink }) {
                      autocapitalize="characters" autocomplete="off" spellcheck="false" required />
               <button class="btn primary">${t("Gabung")}</button>
             </div>
-            <p class="hint">${t("Setelah login dengan Google, Anda langsung masuk ke acara.")}</p>
+            <p class="hint">${t("Setelah login dengan Google, kamu langsung masuk ke acara.")}</p>
           </form>
           <p class="lp-note">${t("Tanpa install aplikasi. Langsung dari browser HP.")}</p>
         </div>

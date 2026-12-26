@@ -17,7 +17,7 @@ export function requestStatusCard(req, { onRetry }) {
     <div class="req-card ${open ? "open" : "rejected"}" role="status">
       <b>${open ? t("Pengajuan pembuat acara sedang ditinjau") : t("Pengajuan pembuat acara ditolak")}</b>
       <span>${open
-        ? t("Untuk {e}. Admin akan menghubungi Anda lewat WhatsApp.", { e: esc(req.event_name) })
+        ? t("Untuk {e}. Admin akan menghubungi kamu lewat WhatsApp.", { e: esc(req.event_name) })
         : esc(req.reply || t("Tanpa keterangan."))}</span>
       <small>${t("Dikirim {d}", { d: esc(fmtDate(req.created_at)) })}</small>
       ${open ? "" : `<button type="button" class="btn small" data-act="retry">${t("Ajukan lagi")}</button>`}
@@ -32,7 +32,7 @@ export function openCreatorRequest({ prev = null, onDone } = {}) {
   const { box, close } = modal(`
     <form class="dialog creator-req" novalidate>
       <h3>${t("Ajukan jadi pembuat acara")}</h3>
-      <p>${t("Akun Anda belum bisa membuat acara. Ceritakan acaranya, admin akan meninjau dan menghubungi Anda lewat WhatsApp.")}</p>
+      <p>${t("Akunmu belum bisa membuat acara. Ceritakan acaranya, admin akan meninjau dan menghubungi kamu lewat WhatsApp.")}</p>
       <label>${t("Nama acara yang direncanakan")}
         <input name="event_name" required minlength="3" maxlength="80" value="${esc(prev?.event_name || "")}" placeholder="${t("Contoh: Pernikahan Rani & Bima")}" autofocus /></label>
       <div class="date-row">
@@ -41,7 +41,7 @@ export function openCreatorRequest({ prev = null, onDone } = {}) {
       </div>
       <label>${t("Nomor WhatsApp")}
         <input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${esc(wa)}" placeholder="0812 3456 7890" aria-describedby="wa-hint" />
-        <small id="wa-hint" class="hint">${t("Hanya dipakai admin untuk menghubungi Anda soal pengajuan ini.")}</small></label>
+        <small id="wa-hint" class="hint">${t("Hanya dipakai admin untuk menghubungi kamu soal pengajuan ini.")}</small></label>
       <label>${t("Catatan (opsional)")}
         <textarea name="note" rows="2" maxlength="500" placeholder="${t("Misalnya: acara kantor, butuh 3 acara per bulan")}">${esc(prev?.note || "")}</textarea></label>
       <div class="dialog-actions">
@@ -67,7 +67,7 @@ export function openCreatorRequest({ prev = null, onDone } = {}) {
         p_note: f.note.value.trim() || null,
       });
       close();
-      toast(t("Pengajuan terkirim. Admin akan menghubungi Anda lewat WhatsApp."), 5000);
+      toast(t("Pengajuan terkirim. Admin akan menghubungi kamu lewat WhatsApp."), 5000);
       onDone?.();
     } catch (err) { toast(friendly(err)); btn.disabled = false; }
   };

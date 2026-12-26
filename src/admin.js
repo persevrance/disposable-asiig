@@ -328,7 +328,7 @@ async function ringkasan(body) {
 
       ${o.members_total !== undefined ? `
       <div class="card journey-card">
-        <h3>Perjalanan peserta, semua acara</h3>
+        <h3>Perjalanan tamu, semua acara</h3>
         <div class="funnel">
           ${funnelRow("Masuk", o.members_total, Math.max(o.members_total, 1))}
           ${funnelRow("Memotret", o.shooters_total, Math.max(o.members_total, 1))}
@@ -547,7 +547,7 @@ async function privasi(body) {
       const voices = paths.filter((x) => x.bucket === "voices").map((x) => x.path);
       if (photos.length) await removeFiles(photos);
       if (voices.length) await removeVoices(voices);
-      await rpc("admin_process_request", { p_request: r.id, p_action: "done", p_reply: account ? "Akun dan data Anda sudah dihapus." : "Foto Anda sudah dihapus." });
+      await rpc("admin_process_request", { p_request: r.id, p_action: "done", p_reply: account ? "Akun dan datamu sudah dihapus." : "Fotomu sudah dihapus." });
       toast("Permintaan selesai diproses.");
       load();
     } catch (e) { toast(friendly(e)); }
@@ -611,10 +611,10 @@ const METERS = {
   storage:   { name: "Storage foto", bytes: true, note: (m) => (m.backend === "r2"
     ? "Cloudflare R2, tempat foto baru. Lewat batas gratis tetap jalan, kelebihannya ditagih per GB"
     : "Supabase Storage, tempat foto baru. Unggahan gagal bila penuh") },
-  database:  { name: "Database", bytes: true, note: (m) => (Number(m.cap) <= 536870912 ? "Batas Supabase Free (500 MB). Lewat batas, database hanya bisa dibaca" : "Batas paket Supabase Anda") },
-  mau:       { name: "Pengguna aktif 30 hari", note: (m) => `Login dalam 30 hari. Batas ${Number(m.cap) <= 50000 ? "Supabase Free" : "paket Supabase Anda"}; angka tagihan resmi ada di dasbor Supabase` },
+  database:  { name: "Database", bytes: true, note: (m) => (Number(m.cap) <= 536870912 ? "Batas Supabase Free (500 MB). Lewat batas, database hanya bisa dibaca" : "Batas paket Supabase kamu") },
+  mau:       { name: "Pengguna aktif 30 hari", note: (m) => `Login dalam 30 hari. Batas ${Number(m.cap) <= 50000 ? "Supabase Free" : "paket Supabase kamu"}; angka tagihan resmi ada di dasbor Supabase` },
   r2_writes: { name: "Operasi tulis R2 bulan ini", note: () => "Gratis sampai 1 juta per bulan; tiap foto = 3 operasi. Lewat batas ditagih, tidak berhenti" },
-  worker:    { name: "Request Worker hari ini", note: (m) => `Foto hari ini × request per foto; perkiraan = hari terjadwal terpadat. ${Number(m.cap) <= 100000 ? "Workers Free: 100.000 per hari, reset pukul 07.00 WIB" : "Batas harian yang Anda tetapkan"}` },
+  worker:    { name: "Request Worker hari ini", note: (m) => `Foto hari ini × request per foto; perkiraan = hari terjadwal terpadat. ${Number(m.cap) <= 100000 ? "Workers Free: 100.000 per hari, reset pukul 07.00 WIB" : "Batas harian yang kamu tetapkan"}` },
   realtime:  { name: "Koneksi realtime puncak", note: () => "60% peserta acara terbuka sampai 150 tamu; perkiraan = hari terjadwal terpadat. Lewat batas, album tetap jalan dengan muat ulang tiap 15 detik" },
 };
 const fmtPct = (p) => { const n = Number(p) || 0; return n > 0 && n < 1 ? "<1%" : `${n.toFixed(0)}%`; };
@@ -1709,7 +1709,7 @@ async function pengguna(body, me) {
                 <br><small>${esc(u.email)}</small>${u.role === "creator" ? `<span class="m-hide"><br><small>${limitText(u)}</small></span>` : ""}</td>
               <td data-label="Aktivitas"><small>${u.events_owned} acara dibuat · ${u.events_joined} diikuti · ${u.photos} foto</small></td>
               <td class="m-hide" data-label="Login terakhir"><small>${esc(fmtDate(u.last_sign_in_at) || "-")}</small></td>
-              <td class="actions">${u.user_id === me.id ? `<small>Anda</small>` :
+              <td class="actions">${u.user_id === me.id ? `<small>Kamu</small>` :
                 `<button class="btn small ghost icon-btn" data-user="${u.user_id}" aria-label="Aksi untuk ${esc(u.name)}">⋯</button>`}</td>
             </tr>`).join("")}
           </tbody>

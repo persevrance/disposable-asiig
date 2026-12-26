@@ -17,8 +17,8 @@ export async function renderPricing(setView, { loggedIn }) {
           <a class="lp-link" href="#/">${t("Beranda")}</a>
           <a class="lp-link" href="#/harga" aria-current="page">${t("Harga")}</a>
           ${langSwitch()}
-          ${loggedIn ? "" : `<button type="button" class="btn lp-outline" data-act="login">${t("Masuk")}</button>`}
         </nav>
+        ${loggedIn ? "" : `<button type="button" class="btn lp-outline" data-act="login">${t("Masuk")}</button>`}
       </header>
       <section class="pr-hero">
         <h1>${t("Bayar sesuai acaramu.")}</h1>

@@ -74,6 +74,17 @@ export function liveCountdown(node, iso, render, onDone) {
   return () => clearInterval(timer);
 }
 
+// Pembaruan berkala yang berhenti selama halaman tidak dilihat (tab lain, HP terkunci), lalu
+// langsung menyusul saat dibuka lagi. Mengembalikan fungsi untuk menghentikan.
+export function whileVisible(fn, ms) {
+  let missed = false;
+  const tick = () => { if (document.hidden) missed = true; else fn(); };
+  const back = () => { if (!document.hidden && missed) { missed = false; fn(); } };
+  const timer = setInterval(tick, typeof ms === "function" ? ms() : ms);
+  document.addEventListener("visibilitychange", back);
+  return () => { clearInterval(timer); document.removeEventListener("visibilitychange", back); };
+}
+
 // ISO -> nilai <input type="datetime-local"> (jam lokal)
 export function toLocalInput(iso) {
   if (!iso) return "";

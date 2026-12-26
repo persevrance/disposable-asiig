@@ -98,7 +98,10 @@ fieldset.admin-only { border-color: var(--grape-line); }
 fieldset.admin-only legend { color: var(--grape-text); }
 code { font-size: .8rem; background: var(--bg-2); padding: .05rem .35rem; border-radius: 6px; word-break: break-all; }
 details.advanced { border-top: 1.5px dashed var(--line); padding-top: .75rem; margin-top: .25rem; }
-details.advanced > summary { font-weight: 700; color: var(--text); cursor: pointer; margin-bottom: .75rem; font-size: .95rem; }
+details.advanced > summary { font-weight: 700; color: var(--text); cursor: pointer; margin-bottom: .25rem; font-size: .95rem; padding: .75rem 0; min-height: 44px; box-sizing: border-box; }
+.hint.field-error { color: var(--danger-text, #b3203a); font-weight: 700; }
+html.dark .hint.field-error { color: #ff8f9e; }
+input[aria-invalid="true"] { border-color: #c8324f; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
@@ -915,6 +918,9 @@ input::-webkit-date-and-time-value { text-align: left; }
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 /* Kamera: pesan di bawah nama acara, tidak pernah menutupi tombol rana */
+/* Undangan dan buat acara: tombol utama ada di bawah, jadi pesan di atas */
+body:has(main.join, main.create, main.pay-gate) #toast { top: calc(4.5rem + env(safe-area-inset-top)); bottom: auto; transform: translate(-50%, -1rem); }
+body:has(main.join, main.create, main.pay-gate) #toast.show { transform: translate(-50%, 0); }
 body.cam-page #toast { top: calc(5rem + env(safe-area-inset-top)); bottom: auto; transform: translate(-50%, -1rem); }
 body.cam-page #toast.show { transform: translate(-50%, 0); }
 

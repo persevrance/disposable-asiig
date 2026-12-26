@@ -9,7 +9,7 @@ import { canInstall, promptInstall } from "./install.js";
 import { onAlbumPing, albumLive, REALTIME_MAX } from "./realtime.js";
 import { pushSupport, enableAlbumNotify, disableAlbumNotify, albumNotifyOn, kickNotify } from "./push.js";
 import { openCollage, COLLAGE_MAX } from "./collage.js";
-import { el, esc, toast, fmtDate, download, safeName, modal, confirmDialog, copyText, ICON, liveCountdown } from "./ui.js";
+import { el, esc, toast, fmtDate, download, safeName, modal, confirmDialog, copyText, ICON, liveCountdown, whileVisible } from "./ui.js";
 import { t } from "./i18n.js";
 
 const PAGE = 60;
@@ -92,7 +92,7 @@ export async function renderAlbum(root, status) {
       : t("Foto setiap tamu muncul di sini setelah filmnya habis atau acara ditutup.");
     progressEl.innerHTML = `
       ${mine ? `<b>${t("Gulunganmu {a}/{b}", { a: progress.my_used, b: progress.max_shots })}</b>` : ""}
-      <span>${mine ? "· " : ""}${t("{a} dari {b} tamu sudah habis filmnya", { a: progress.rolls_done, b: progress.members })}</span>
+      <span>${t("{a} dari {b} tamu sudah habis filmnya", { a: progress.rolls_done, b: progress.members })}</span>
       ${reveal ? `<small>${esc(t("Semua foto terbuka {d}.", { d: fmtDate(status.reveal_at) }))}</small>` : ""}`;
     renderKeepCard();
   }
@@ -159,7 +159,7 @@ export async function renderAlbum(root, status) {
       sw.setAttribute("aria-checked", String(!notifyOn));
       try {
         if (notifyOn) { await disableAlbumNotify(status.event_id); notifyOn = false; toast(t("Kabar album dibatalkan.")); }
-        else { await enableAlbumNotify(status.event_id); notifyOn = true; toast(t("Siap. Anda akan dikabari saat album terbuka.")); }
+        else { await enableAlbumNotify(status.event_id); notifyOn = true; toast(t("Siap. Kamu akan dikabari saat album terbuka.")); }
       } catch (err) { toast(err?.message?.length < 120 ? err.message : friendly(err)); }
       sw.setAttribute("aria-checked", String(Boolean(notifyOn)));
       sw.disabled = false;
@@ -264,7 +264,7 @@ export async function renderAlbum(root, status) {
   function updateQuota() {
     quotaEl.textContent = unlimited()
       ? t("Unduh ukuran penuh tanpa batas (pengelola acara).")
-      : t("Sisa unduhan: {a} dari {b} · foto Anda sendiri gratis", { a: quotaLeft(), b: status.max_shots });
+      : t("Sisa unduhan: {a} dari {b} · fotomu sendiri gratis", { a: quotaLeft(), b: status.max_shots });
   }
 
   // Mode pilih: "download" (unduh, memakai kuota) atau "collage" (1–9 foto, tanpa kuota).
@@ -366,7 +366,7 @@ export async function renderAlbum(root, status) {
 
   function emptyText() {
     if (filter.kind === "fav") return t("Belum ada favorit. Ketuk ikon hati saat melihat foto untuk menyimpannya di sini.");
-    if (filter.kind === "mine") return t("Foto Anda muncul di sini setelah film Anda habis atau acara ditutup.");
+    if (filter.kind === "mine") return t("Fotomu muncul di sini setelah filmmu habis atau acara ditutup.");
     if (filter.owner) return t("Belum ada foto dari tamu ini.");
     if (status.reveal_at && new Date(status.reveal_at) > new Date())
       return t("Mode cuci film: semua foto tampil pada {d}.", { d: fmtDate(status.reveal_at) });
@@ -379,7 +379,7 @@ export async function renderAlbum(root, status) {
 
   function tileBadges(r) {
     return `${r.hidden ? `<span class="badge">${t("disembunyikan")}</span>` : ""}
-      ${r.is_mine ? `<span class="badge mine">${t("milik Anda")}</span>` : ""}
+      ${r.is_mine ? `<span class="badge mine">${t("milikmu")}</span>` : ""}
       ${r.is_fav ? `<span class="badge fav" aria-label="${t("Favorit")}">${ICON.heart}</span>` : ""}`;
   }
 
@@ -556,7 +556,7 @@ export async function renderAlbum(root, status) {
       const { box, close } = modal(`
         <form class="dialog">
           <h3>${t("Laporkan foto")}</h3>
-          <p>${t("Laporan dikirim ke pengelola acara. Nama Anda tidak ditampilkan ke pemotret.")}</p>
+          <p>${t("Laporan dikirim ke pengelola acara. Namamu tidak ditampilkan ke pemotret.")}</p>
           <div class="radio-list">${REASONS().map(([v, title, d], i) => `
             <label class="radio"><input type="radio" name="reason" value="${v}" ${i === 0 ? "checked" : ""}/>
               <span><b>${title}</b><small>${d}</small></span></label>`).join("")}
@@ -742,13 +742,13 @@ export async function renderAlbum(root, status) {
     clearTimeout(wait);
     wait = setTimeout(() => { poll(); if (m.kind === "closed") kickNotify(true); }, 1200);
   });
-  // Tanpa realtime: tiap 15 detik seperti dulu. Dengan realtime: cadangan tiap 60 detik.
-  const timer = live ? setInterval(() => { if (!albumLive(status.event_id)) poll(); }, 15000) : 0;
-  const slow = live ? setInterval(poll, 60000) : 0;
-  let jitter = 0;
-  if (!live) { const next = () => { jitter = setTimeout(() => { poll(); next(); }, 30000 + Math.random() * 30000); }; next(); }
+  // Sambungan putus: tiap 15 detik. Dengan realtime: cadangan tiap 60 detik. Acara besar tanpa
+  // realtime: 30-60 detik, berbeda tiap HP. Semuanya berhenti saat halaman tidak dilihat.
+  const stops = live
+    ? [whileVisible(() => { if (!albumLive(status.event_id)) poll(); }, 15000), whileVisible(poll, 60000)]
+    : [whileVisible(poll, () => 30000 + Math.random() * 30000)];
 
-  return () => { closeMenu(); clearInterval(timer); clearInterval(slow); clearTimeout(jitter); clearTimeout(wait); off(); io.disconnect(); window.removeEventListener("scroll", onScroll); };
+  return () => { closeMenu(); stops.forEach((f) => f()); clearTimeout(wait); off(); io.disconnect(); window.removeEventListener("scroll", onScroll); };
 }
 
 // Toast yang bisa diperbarui; panggil dengan null untuk menutup

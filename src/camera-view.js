@@ -1,8 +1,9 @@
 // Tab Kamera: jendela bidik, flash, shutter, penghitung sisa jatah
 import {
   openCamera, stopCamera, grabFrame, captureFromCanvas, captureFromFile, CAMERA_HELP,
-  cameraCount, hasTorch, setTorch,
+  cameraCount, hasTorch, setTorch, isAndroid,
 } from "./camera.js";
+import { isIOS } from "./install.js";
 import { FILMS, filmName, applyFilm } from "./film.js";
 import { shoot, flushQueue } from "./shoot.js";
 import { queue } from "./queue.js";
@@ -283,7 +284,7 @@ export async function renderCamera(root, status, go) {
       ? t("Semua foto terbuka dalam {x}.", { x: fmtCountdown(new Date(status.reveal_at) - Date.now()) })
       : status.show_instantly ? (status.unlimited ? t("Potretan tanpa batas. Foto langsung tampil di album.") : t("Foto langsung tampil di album. Sisa {n} potretan.", { n: left }))
       : status.unlimited ? t("Potretan tanpa batas. Foto terbuka di album setelah acara selesai.")
-      : left > 0 ? t("Foto Anda terbuka di album setelah {n} potretan lagi.", { n: left }) : "";
+      : left > 0 ? t("Fotomu terbuka di album setelah {n} potretan lagi.", { n: left }) : "";
     showWait();
     note.hidden = waiting === 0;
     note.textContent = t("{n} foto tersimpan di HP dan akan terkirim otomatis saat ada sinyal.", { n: waiting });
@@ -291,7 +292,7 @@ export async function renderCamera(root, status, go) {
     shutter.disabled = busy || blocked || (!stream && fileLabel.hidden);
     if (left <= 0 && !status.blocked) showDone(t("Film habis!"), t("Gulunganmu sudah dicuci dan masuk ke album bersama."), true);
     else if (!status.is_open) showDone(t("Acara ditutup"), t("Pemotretan sudah selesai."));
-    else if (status.blocked) showDone(t("Akses dihentikan"), t("Pemilik acara menghentikan akses Anda."));
+    else if (status.blocked) showDone(t("Akses dihentikan"), t("Pemilik acara menghentikan aksesmu."));
     else if (status.needs_review) hint.textContent = t("Acara ini masih ditinjau tim TitipPotret. Kamera aktif setelah tinjauan selesai.");
   }
 
@@ -375,7 +376,7 @@ export async function renderCamera(root, status, go) {
         nb.disabled = true;
         try {
           await enableAlbumNotify(status.event_id);
-          toast(t("Siap. Anda akan dikabari saat album terbuka."));
+          toast(t("Siap. Kamu akan dikabari saat album terbuka."));
           nb.hidden = true;
         } catch (err) { toast(err?.message?.length < 120 ? err.message : friendly(err)); nb.disabled = false; }
       };
@@ -576,7 +577,8 @@ export async function renderCamera(root, status, go) {
         openBtn.onclick = kick;
       }
     } catch (e) {
-      const help = t(CAMERA_HELP[e.code] || CAMERA_HELP.OTHER);
+      const helpKey = e.code === "DENIED" ? (isIOS() ? "DENIED_IOS" : isAndroid() ? "DENIED_ANDROID" : "DENIED") : e.code;
+      const help = t(CAMERA_HELP[helpKey] || CAMERA_HELP.OTHER);
       report(e.code || "OTHER", `${e.detail || e.message || ""} ${diag()}`);
       msg.textContent = help + " " + t("Sementara itu, foto bisa diambil dengan tombol di bawah.");
       openBtn.textContent = t("Coba lagi");
