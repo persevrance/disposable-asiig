@@ -122,7 +122,7 @@ Setelah langkah 4 lolos:
   | `RESEND_API_KEY` | `re_...` |
   | `EMAIL_FROM` | `TitipPotret <notifikasi@titippotret.my.id>` |
   | `APP_URL` | `https://titippotret.my.id` |
-  | `CRON_SECRET` | sama dengan purge-events |
+  | `CRON_SECRET` | teks acak panjang |
 
 - [x] SQL Editor: `vault.create_secret(...)` untuk `email_fn_url` (dan `cron_secret` bila belum ada),
       lalu tiga jadwal email di `supabase/cron.sql`.

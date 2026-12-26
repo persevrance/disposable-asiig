@@ -48,7 +48,7 @@ Database: `supabase/schema.sql` (v1) lalu `supabase/v2.sql` (perubahan v2, aman 
 - [x] Palet lolos kontras AA, target sentuh 44px, fokus keyboard, animasi menghormati reduced motion
 - [x] Service worker (`public/sw.js`) untuk kerangka aplikasi
 - [x] ZIP album bertahap, maks. 100 foto per file
-- [x] Hapus otomatis lewat Edge Function `purge-events` + `supabase/cron.sql`; cadangan tombol di Ringkasan
+- [x] Hapus otomatis lewat jadwal Worker (`worker/jobs.js`), dipantau di Ringkasan → Tugas otomatis; cadangan tombol di Ringkasan
 - [x] Peran dicocokkan dengan email terverifikasi (`my_verified_email()`)
 - [x] Dialog aplikasi menggantikan `confirm()`/`prompt()`
 - [x] Tombol "Buka di Chrome" (intent) untuk Android

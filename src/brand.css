@@ -538,6 +538,7 @@ html.dark .tile img { background: #1a2233; }
 .att-mid { background: var(--sun-soft); }
 .att-mid .att-tag { color: var(--sun-text); }
 .att-info { background: #dcecfa; }
+.att-ok { background: var(--mint-soft, #d5f5ea); }
 .att-info .att-tag { color: #24679f; }
 /* tema gelap (otomatis atau dipilih) */
   html.dark .att-crit { background: #3a1a22; } html.dark .att-info { background: #1b3044; } html.dark .att-tag { background: var(--card); }

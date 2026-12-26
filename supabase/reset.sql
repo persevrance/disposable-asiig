@@ -20,7 +20,7 @@ drop policy if exists "suara: dengar"            on storage.objects;
 drop policy if exists "suara: hapus"             on storage.objects;
 
 drop view if exists stored_objects;
-drop table if exists email_outbox, orders, promo_codes, creation_waitlist, creator_requests, data_requests, guestbook, album_watch, push_subscriptions, r2_objects,
+drop table if exists job_runs, email_outbox, orders, promo_codes, creation_waitlist, creator_requests, data_requests, guestbook, album_watch, push_subscriptions, r2_objects,
   photo_reports, favorites, client_errors, downloads, audit_log, user_roles, app_settings,
   photos, event_members, event_invites, events, event_creators, profiles cascade;
 
@@ -52,6 +52,9 @@ drop function if exists
   admin_live_events(),
   log_client_error(uuid, text, text, text),
   my_event_quota(), admin_set_event_limit(text, int, int),
+  -- tugas otomatis
+  job_report(text, boolean, jsonb), purge_due(int), purge_files(uuid, int), purge_finish(uuid, int), orphan_files(int),
+  admin_orphans(int), r2_forget(text[]), db_cron_state(), admin_jobs(), jobs_watch(), late_grace(), stamp_event_closed(),
   -- fase 3
   open_now(events), owner_bytes(uuid), reserve_shot(uuid, uuid, text),
   get_album(uuid, timestamptz, int, text, uuid), album_owners(uuid), toggle_favorite(uuid),

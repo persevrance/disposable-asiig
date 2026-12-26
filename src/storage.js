@@ -192,6 +192,7 @@ export async function r2Health() {
     return await res.json();
   } catch { return { ok: false }; }
 }
+export const removeOrphans = () => postJson("orphans", {});
 export const migrateToR2 = (limit = 20) => postJson("migrate", { limit });
 
 // ---------- Sampul undangan (bucket publik "covers") ----------

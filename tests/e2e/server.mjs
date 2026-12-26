@@ -50,6 +50,7 @@ export async function startServer(port = 5300) {
   await call(3, `select add_message($1, 'Selamat menempuh hidup baru, Sari dan Bima!')`, [ev]);
 
   const H = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+  const hits = { notify: 0 };
   const server = http.createServer(async (req, res) => {
     const send = (c, b, type = "application/json") => { res.writeHead(c, { ...H, "content-type": type }); res.end(type === "application/json" ? JSON.stringify(b) : b); };
     if (req.method === "OPTIONS") return send(200, {});
@@ -58,6 +59,7 @@ export async function startServer(port = 5300) {
     const body = Buffer.concat(chunks);
     const path = new URL(req.url, "http://x").pathname;
     let who = null, m;
+    const service = req.headers.apikey === "service";   // kunci service_role: tanpa batasan peran
     try { who = JSON.parse(Buffer.from((req.headers.authorization || "").split(".")[1], "base64url")).sub || null; } catch { /* tamu */ }
 
     if ((m = path.match(/^\/rest\/v1\/rpc\/(\w+)/))) return lock(async () => {
@@ -69,7 +71,8 @@ export async function startServer(port = 5300) {
       if (!d) return send(404, { code: "PGRST202", message: m[1] });
       const type = (k) => d.t[d.n.indexOf(k)];
       try {
-        const rows = await as(who, () => q(`select ${d.s ? "*" : "x"} from ${m[1]}(${names.map((k, i) => `${k} => $${i + 1}::${type(k)}`).join(", ")}) x`,
+        const run = (f) => (service ? f() : as(who, f));
+        const rows = await run(() => q(`select ${d.s ? "*" : "x"} from ${m[1]}(${names.map((k, i) => `${k} => $${i + 1}::${type(k)}`).join(", ")}) x`,
           names.map((k) => (type(k) === "jsonb" ? JSON.stringify(args[k]) : args[k]))));
         send(200, d.s ? rows : rows[0]?.x ?? null);
       } catch (e) { send(400, { code: "P0001", message: e.message }); }
@@ -80,6 +83,12 @@ export async function startServer(port = 5300) {
       await lock(() => q(`insert into storage.objects (bucket_id, name, metadata) values ($1, $2, $3) on conflict do nothing`, [m[1], decodeURIComponent(m[2]), { size: body.length }]));
       return send(200, { Key: m[2] });
     }
+    if ((m = path.match(/^\/storage\/v1\/object\/(photos|covers|voices)$/)) && req.method === "DELETE") {
+      const { prefixes } = JSON.parse(body);
+      await lock(() => q(`delete from storage.objects where bucket_id = $1 and name = any($2)`, [m[1], prefixes]));
+      return send(200, []);
+    }
+    if (path === "/functions/v1/notify-album") { hits.notify++; return send(200, { sent: 0 }); }
     if (path.includes("/img/")) {
       let h = 0; for (const c of path.replace(/_\w+\.jpg/, "")) h = (h * 31 + c.charCodeAt(0)) % 360;
       return send(200, `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="hsl(${h},35%,45%)"/><circle cx="300" cy="330" r="130" fill="hsl(${h},40%,75%)"/></svg>`, "image/svg+xml");
@@ -87,5 +96,5 @@ export async function startServer(port = 5300) {
     send(200, {});
   });
   await new Promise((r) => server.listen(port, r));
-  return { db, q: (s, p) => lock(() => q(s, p)), call, ev, code, close: () => server.close() };
+  return { db, hits, as, lock, q: (s, p) => lock(() => q(s, p)), call, ev, code, close: () => server.close() };
 }

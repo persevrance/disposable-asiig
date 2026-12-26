@@ -113,8 +113,9 @@ API foto R2. Harga, pesanan, dan kode promo ada di database (`supabase/v2.sql`);
    meminta aktivasi produksi.
 
 Tes: `npm run test:sql` (harga, pesanan, webhook di database) dan `npm run test:pay` (rute Worker
-dengan Midtrans tiruan: tanda tangan, cek ulang status, Snap), serta `npm run test:r2` (bundel
-thumbnail dan URL foto stabil di Worker).
+dengan Midtrans tiruan: tanda tangan, cek ulang status, Snap), `npm run test:r2` (bundel thumbnail dan
+URL foto stabil di Worker), `npm run test:jobs` (tugas terjadwal), dan `npm run test:e2e` (alur utama di
+Chrome sungguhan).
 
 ### 6. Notifikasi email
 
@@ -145,7 +146,7 @@ ke hari berikutnya, sedangkan email langsung tetap terkirim.
 3. Supabase -> Edge Functions -> deploy `supabase/functions/send-email` (atau
    `npx supabase functions deploy send-email --no-verify-jwt`), lalu matikan **Verify JWT**.
 4. Edge Functions -> Secrets: `RESEND_API_KEY`, `EMAIL_FROM` (mis. `TitipPotret <notifikasi@titippotret.my.id>`),
-   `APP_URL` (`https://titippotret.my.id`), dan `CRON_SECRET` (sama dengan purge-events).
+   `APP_URL` (`https://titippotret.my.id`), dan `CRON_SECRET` (teks acak panjang).
 5. SQL Editor: simpan URL fungsi dan `CRON_SECRET` di Vault, lalu pasang tiga jadwal email.
    Keduanya ada di bagian "Notifikasi email" pada `supabase/cron.sql`.
 6. Dashboard -> Pengaturan -> **Notifikasi email**: nyalakan sakelarnya. Selama mati, tidak ada
@@ -157,6 +158,20 @@ ke hari berikutnya, sedangkan email langsung tetap terkirim.
    select status_code, content from net._http_response order by created desc limit 5;
    ```
    Email yang gagal dicoba lagi (urgent tiap 5 menit, ringkasan pada jadwal berikutnya), paling banyak 5 kali.
+
+### 7. Tugas otomatis
+
+| Tugas | Dijalankan oleh | Jeda |
+|---|---|---|
+| Hapus acara lewat tanggal (R2, foto lama, sampul, suara, lalu data) | Worker (`worker/jobs.js`) | 10 menit |
+| Cek pembayaran tertunda ke Midtrans | Worker | 10 menit |
+| Notifikasi album terbuka | Worker memanggil Edge Function `notify-album` | 10 menit |
+| Pengaman kapasitas, pemantau tugas, dan email | pg_cron (`supabase/cron.sql`) | lihat berkasnya |
+
+Jadwal Worker ada di `wrangler.jsonc` dan terpasang sendiri setiap deploy. `supabase/cron.sql` tidak
+memuat nilai rahasia dan aman dijalankan ulang. Keadaan semua tugas tampil di Dashboard -> Ringkasan
+-> **Tugas otomatis**. Tugas Worker yang tidak berhasil selama satu jam dikirim ke email superadmin.
+Edge Function lama `purge-events` tidak dipakai lagi dan boleh dihapus dari Supabase.
 
 ## Uji di HP (daftar periksa)
 

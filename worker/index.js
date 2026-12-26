@@ -16,10 +16,12 @@
 //   POST   /api/r2/thumbs         { paths } -> bundel maks. 60 thumbnail dalam satu respons
 //   GET    /api/r2/o/<path>?e&s   baca foto (URL bertanda tangan); foto lama diambil dari Supabase
 //   POST   /api/r2/delete         { paths } hapus (pengelola acara / superadmin)
+//   POST   /api/r2/orphans        hapus file yang acaranya sudah tidak ada (superadmin)
 //   POST   /api/r2/migrate        { limit } pindahkan foto lama dari Supabase ke R2 (superadmin)
 //   /api/pay/*                     pembayaran Midtrans, lihat worker/pay.js
 
 import { payApi } from "./pay.js";
+import { runJobs, removeOrphans, removeStored } from "./jobs.js";
 
 const MAX_PHOTO = 15 * 1024 * 1024;
 // Masa berlaku URL dibulatkan ke jendela 3 jam: selama satu jendela, foto yang sama selalu
@@ -53,6 +55,10 @@ export default {
     }
     return env.ASSETS.fetch(req);
   },
+  // Tugas terjadwal (worker/jobs.js)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runJobs(env, { serviceHeaders, rpc }));
+  },
 };
 
 async function api(req, env, ctx, url) {
@@ -80,6 +86,7 @@ async function api(req, env, ctx, url) {
   if (route === "thumbs") return thumbs(env, jwt, body);
   if (route === "delete") return remove(env, jwt, body);
   if (route === "migrate") return migrate(env, jwt, body);
+  if (route === "orphans") return json(await removeOrphans(env, { serviceHeaders, rpc }, jwt));
   fail(404, "RUTE_TIDAK_ADA");
 }
 
@@ -92,7 +99,10 @@ async function putPhoto(req, env, path) {
   const buf = await req.arrayBuffer();
   if (!buf.byteLength || buf.byteLength > MAX_PHOTO) fail(413, "FILE_TERLALU_BESAR");
   await env.PHOTOS.put(path, buf, { httpMetadata: { contentType: "image/jpeg" } });
-  await record(env, [{ name: path, size: buf.byteLength }]);
+  try { await record(env, [{ name: path, size: buf.byteLength }]); } catch (e) {
+    await env.PHOTOS.delete(path); // tidak tercatat = tidak terhitung dan tidak terhapus: batalkan, HP mengirim ulang
+    throw e;
+  }
   return json({ ok: true });
 }
 
@@ -170,10 +180,7 @@ async function remove(env, jwt, body) {
     await env.PHOTOS.delete(part);
     await unrecord(env, part);
     // Salinan lama di Supabase Storage (jika belum dipindah) ikut dihapus
-    await fetch(`${env.SUPABASE_URL}/storage/v1/object/photos`, {
-      method: "DELETE", headers: { ...serviceHeaders(env), "Content-Type": "application/json" },
-      body: JSON.stringify({ prefixes: part }),
-    }).catch(() => {});
+    await removeStored(env, { serviceHeaders }, "photos", part);
   }
   return json({ deleted: allowed.length });
 }

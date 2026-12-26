@@ -1070,7 +1070,7 @@ export async function deleteEventFiles(eventId, coverPath) {
       [r.file_path, r.thumb_path, r.medium_path].filter(Boolean),
     ),
   );
-  await removeCover(coverPath).catch(() => {});
+  await removeCover(coverPath);
   // Rekaman suara buku tamu (database lama belum punya fungsinya: lewati)
   const voices = await rpc("owner_voice_paths", { p_event: eventId }).catch(
     () => [],
@@ -1078,7 +1078,7 @@ export async function deleteEventFiles(eventId, coverPath) {
   const vp = voices
     .map((v) => (typeof v === "string" ? v : v.owner_voice_paths))
     .filter(Boolean);
-  if (vp.length) await removeVoices(vp).catch(() => {});
+  if (vp.length) await removeVoices(vp);
 }
 
 // Gulungan satu tamu: semua potretannya, termasuk yang belum tampil di album

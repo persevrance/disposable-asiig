@@ -4,7 +4,7 @@ import { supabase, rpc, friendly } from "./supabase.js";
 import { themeSwitch, bindThemeSwitch } from "./theme.js";
 import { FILMS, filmName } from "./film.js";
 import { RESOLUTIONS, deleteEventFiles, duplicateEvent, cardData } from "./owner.js";
-import { coverUrl, removeFiles, removeVoices, r2Health, migrateToR2, setStorageBackend, clearThumbCache } from "./storage.js";
+import { coverUrl, removeFiles, removeVoices, r2Health, migrateToR2, removeOrphans, setStorageBackend, clearThumbCache } from "./storage.js";
 import { pingAlbum } from "./realtime.js";
 import { kickNotify, setVapidKey, joinCreationWaitlist } from "./push.js";
 import { downloadQrCard } from "./qrcard.js";
@@ -199,10 +199,11 @@ function shortUA(ua = "") {
 }
 
 async function ringkasan(body) {
-  const [o, overdue, errors, live, trends] = await Promise.all([
+  const [o, overdue, errors, live, trends, jobs] = await Promise.all([
     rpc("admin_overview"), rpc("admin_overdue_events"),
     rpc("admin_client_errors", { p_limit: 500 }), rpc("admin_live_events"),
     rpc("admin_trends", { p_days: 30 }).catch(() => []),
+    rpc("admin_jobs").catch(() => null), // database lama belum punya fungsinya
   ]);
   // Dua tempat penyimpanan, masing-masing dengan kuotanya. Foto baru masuk ke yang aktif.
   const MB = 1024 * 1024;
@@ -274,6 +275,11 @@ async function ringkasan(body) {
     "Mereka tidak bisa membuat acara baru sampai batasnya ditambah.",
     `<a class="btn small" href="#/admin/pengguna">Pengguna & peran</a>`]);
 
+  const late = (jobs?.jobs || []).filter((j) => j.late), lost = (jobs?.db || []).filter((j) => !j.ok);
+  if (late.length || lost.length) items.unshift([`Tugas otomatis berhenti: ${[...late, ...lost].map((j) => JOB_NAMES[j.name]?.[0] || j.name).join(", ")}`,
+    "Lihat kartu Tugas otomatis di bawah untuk waktu terakhir berhasil dan sebabnya.",
+    `<button class="btn small" data-act="to-jobs">Lihat</button>`, "crit"]);
+
   const view = el(`
     <div>
       ${items.length ? `
@@ -339,6 +345,16 @@ async function ringkasan(body) {
         ${left !== null ? `<p class="hint">Rata-rata ${fmtBytes(avg)} per foto (3 ukuran). Sisa di ${act.name} cukup untuk sekitar <b>${left.toLocaleString("id-ID")}</b> foto lagi.</p>` : ""}
       </div>
 
+      ${jobs ? `
+      <div class="card jobs-card">
+        <h3>Tugas otomatis</h3>
+        <ul class="attention-list">${[...jobs.jobs.map((j) => ({ ...j, bad: j.late, at: j.ok_at })), ...(jobs.db || []).map((j) => ({ ...j, bad: !j.ok, at: j.last_at, detail: {} }))].map((j) => `
+          <li class="att-${j.bad ? "crit" : "ok"}"><span class="att-tag">${j.bad ? "Berhenti" : "Jalan"}</span><div><b>${esc(JOB_NAMES[j.name]?.[0] || j.name)}</b>
+            <small>${esc(JOB_NAMES[j.name]?.[1] || "")} ${j.at ? `Terakhir berhasil ${esc(fmtDate(j.at))}.` : "Belum pernah berjalan."}${j.detail?.error ? ` Galat: ${esc(j.detail.error)}` : ""}</small></div></li>`).join("")}</ul>
+        ${jobs.orphans?.files ? `<p class="hint">${Number(jobs.orphans.files).toLocaleString("id-ID")} file (${fmtBytes(jobs.orphans.bytes)}) masih tersimpan padahal acaranya sudah dihapus.</p>
+        <button class="btn small danger" data-act="orphans">Hapus file sisa</button>` : `<p class="hint">Tidak ada file sisa dari acara yang sudah dihapus.</p>`}
+      </div>` : ""}
+
       <div class="card errors-card">
         <h3>Kegagalan kamera 30 hari terakhir</h3>
         ${errors.length ? `
@@ -369,6 +385,7 @@ async function ringkasan(body) {
   foldOnPhone(view.querySelector(".trends-card"));
   foldOnPhone(view.querySelector(".journey-card"), `${o.members_total} masuk`);
   foldOnPhone(view.querySelector(".storage-card"), left !== null ? `sisa ±${left.toLocaleString("id-ID")} foto` : "");
+  foldOnPhone(view.querySelector(".jobs-card"), late.length || lost.length ? "ada yang berhenti" : jobs?.orphans?.files ? `${jobs.orphans.files} file sisa` : "semua jalan");
   foldOnPhone(view.querySelector(".errors-card"), errors.length ? `${errors.length} laporan` : "tidak ada");
   const grid = view.querySelector(".trend-grid");
   if (grid) {
@@ -383,6 +400,22 @@ async function ringkasan(body) {
     const card = view.querySelector(".errors-card");
     card.openFold?.();
     card.scrollIntoView({ block: "start" });
+  });
+  view.querySelector('[data-act="to-jobs"]')?.addEventListener("click", () => {
+    const card = view.querySelector(".jobs-card");
+    card.openFold?.();
+    card.scrollIntoView({ block: "start" });
+  });
+  view.querySelector('[data-act="orphans"]')?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    if (!(await typeToConfirm({ title: `Hapus ${jobs.orphans.files} file sisa?`, text: "File ini milik acara yang sudah dihapus dan tidak bisa dibuka siapa pun. Penghapusan permanen.", expect: "HAPUS", ok: "Hapus file" }))) return;
+    btn.disabled = true;
+    try {
+      let n = 0, r;
+      do { r = await removeOrphans(); n += r.deleted; } while (r.deleted && n < jobs.orphans.files);
+      toast(`${n} file dihapus.`);
+    } catch (e) { toast(friendly(e)); }
+    ringkasan(body);
   });
   const purge = view.querySelector('[data-act="purge"]');
   if (purge) purge.onclick = async () => {
@@ -402,6 +435,16 @@ async function ringkasan(body) {
     ringkasan(body);
   };
 }
+
+const JOB_NAMES = {
+  hapus_acara: ["Hapus acara lewat tanggal", "Foto, sampul, suara, lalu data acara."],
+  cek_pembayaran: ["Cek pembayaran tertunda", "Mencocokkan pesanan dengan Midtrans."],
+  notifikasi_album: ["Notifikasi album terbuka", "Mengabari tamu yang memintanya."],
+  "pengaman-kapasitas": ["Pengaman kapasitas", "Membatasi pembuatan acara saat hampir penuh."],
+  "email-urgent-ulang": ["Email langsung", "Mengulang email penting yang gagal."],
+  "email-ringkasan-jam": ["Email ringkasan per jam", ""],
+  "email-ringkasan-hari": ["Email ringkasan harian", ""],
+};
 
 // ---------- Grafik tren: batang satu seri per metrik (small multiples) ----------
 const fmtDay = (d) => new Date(`${d}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
@@ -503,7 +546,7 @@ async function privasi(body) {
       const photos = paths.filter((x) => x.bucket === "photos").map((x) => x.path);
       const voices = paths.filter((x) => x.bucket === "voices").map((x) => x.path);
       if (photos.length) await removeFiles(photos);
-      if (voices.length) await removeVoices(voices).catch(() => {});
+      if (voices.length) await removeVoices(voices);
       await rpc("admin_process_request", { p_request: r.id, p_action: "done", p_reply: account ? "Akun dan data Anda sudah dihapus." : "Foto Anda sudah dihapus." });
       toast("Permintaan selesai diproses.");
       load();

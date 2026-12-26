@@ -2636,6 +2636,7 @@ language plpgsql security definer set search_path = public as $$
 declare s app_settings%rowtype; v_peak numeric; v_act text := 'tetap';
 begin
   if auth.uid() is not null then perform assert_superadmin(); end if;
+  if auth.uid() is null then perform jobs_watch(); end if;
   select * into s from app_settings for update;
   if s.creation_mode <> 'open' and s.creation_reopen_at is not null and s.creation_reopen_at <= now() then
     update app_settings set creation_mode = 'open', creation_reopen_at = null, creation_mode_auto = false,
@@ -3367,6 +3368,138 @@ begin
   perform log_audit('ubah_status_bayar', p_event::text, jsonb_build_object('status', p_status));
 end $$;
 
+-- ---------- Tugas otomatis dan pemantauannya ---------------------------
+-- Tugas dijalankan jadwal Worker Cloudflare (worker/jobs.js, "triggers" di wrangler.jsonc) dan
+-- melapor ke sini. Tugas yang terlambat tampil di Ringkasan superadmin dan dikirim lewat email.
+create table if not exists job_runs (
+  name      text primary key,
+  every_min int not null default 10,
+  first_at  timestamptz not null default now(),
+  last_at   timestamptz,
+  ok_at     timestamptz,
+  detail    jsonb not null default '{}'
+);
+alter table job_runs enable row level security;
+revoke all on job_runs from public, anon, authenticated;
+insert into job_runs (name) values ('hapus_acara'), ('cek_pembayaran'), ('notifikasi_album') on conflict do nothing;
+
+create or replace function job_report(p_name text, p_ok boolean, p_detail jsonb default '{}') returns void
+language sql security definer set search_path = public as $$
+  insert into job_runs (name, last_at, ok_at, detail)
+  values (p_name, now(), case when p_ok then now() end, coalesce(p_detail, '{}'))
+  on conflict (name) do update set last_at = now(), detail = excluded.detail,
+    ok_at = case when p_ok then now() else job_runs.ok_at end;
+$$;
+
+-- Terlambat: belum berhasil selama satu jam atau enam kali jedanya
+create or replace function job_late(j job_runs) returns boolean
+language sql stable set search_path = public as $$
+  select coalesce(j.ok_at, j.first_at) < now() - make_interval(mins => greatest(60, j.every_min * 6));
+$$;
+
+-- Hapus acara lewat tanggal: Worker menghapus file lebih dulu, baru meminta barisnya dihapus.
+create or replace function purge_due(p_limit int default 3)
+returns table (event_id uuid, name text)
+language sql stable security definer set search_path = public as $$
+  select e.id, e.name from events e where e.purge_at <= now() order by e.purge_at limit greatest(p_limit, 1);
+$$;
+-- Semua file acara di Supabase Storage, sedalam apa pun foldernya
+create or replace function purge_files(p_event uuid, p_limit int default 300)
+returns table (bucket text, path text)
+language sql stable security definer set search_path = public as $$
+  select o.bucket_id, o.name from storage.objects o
+   where o.bucket_id in ('photos', 'covers', 'voices') and o.name like p_event || '/%'
+   order by o.bucket_id limit least(greatest(p_limit, 1), 1000);
+$$;
+-- Baris acara hanya dihapus bila sudah lewat tanggal dan tidak ada file tersisa. Mengembalikan false bila belum.
+create or replace function purge_finish(p_event uuid, p_files int default 0) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare e events%rowtype;
+begin
+  select * into e from events where id = p_event and purge_at <= now() for update;
+  if not found then return false; end if;
+  if exists (select 1 from purge_files(p_event, 1)) then return false; end if;
+  delete from r2_objects where name like p_event || '/%';
+  delete from events where id = p_event;
+  insert into audit_log (actor_email, action, target, detail)
+  values ('sistem (hapus otomatis)', 'hapus_acara', p_event::text,
+          jsonb_build_object('name', e.name, 'purge_at', e.purge_at, 'files', p_files));
+  return true;
+end $$;
+
+-- File tanpa acara (sisa penghapusan lama). Hanya yang berumur lebih dari sehari.
+create or replace function orphan_files(p_limit int default 1000)
+returns table (bucket text, path text, size bigint)
+language sql stable security definer set search_path = public as $$
+  select x.b, x.n, x.s from (
+    select o.bucket_id b, o.name n, coalesce((o.metadata->>'size')::bigint, 0) s, o.created_at t
+      from storage.objects o where o.bucket_id in ('photos', 'covers', 'voices')
+    union all select 'r2', r.name, r.size, r.at from r2_objects r) x
+   where x.t < now() - interval '1 day'
+     and split_part(x.n, '/', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     and not exists (select 1 from events e where e.id::text = split_part(x.n, '/', 1))
+   limit greatest(p_limit, 1);
+$$;
+create or replace function admin_orphans(p_limit int default 200)
+returns table (bucket text, path text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform assert_superadmin();
+  return query select o.bucket, o.path from orphan_files(least(p_limit, 500)) o;
+end $$;
+-- Dipanggil Worker setelah file R2 yatim dihapus
+create or replace function r2_forget(p_paths text[]) returns void
+language sql security definer set search_path = public as $$
+  delete from r2_objects where name = any(p_paths);
+$$;
+
+-- Jadwal di database (pg_cron) yang seharusnya ada; lihat supabase/cron.sql
+create or replace function db_cron_state() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v jsonb;
+begin
+  if to_regclass('cron.job') is null then return null; end if;
+  execute $q$
+    select jsonb_agg(jsonb_build_object('name', w.n, 'ok', j.jobid is not null and j.active,
+             'last_at', (select max(d.start_time) from cron.job_run_details d where d.jobid = j.jobid)) order by w.o)
+      from unnest(array['pengaman-kapasitas', 'email-urgent-ulang', 'email-ringkasan-jam', 'email-ringkasan-hari'])
+           with ordinality w(n, o)
+      left join cron.job j on j.jobname = w.n $q$ into v;
+  return v;
+exception when others then return null;
+end $$;
+
+create or replace function admin_jobs() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform assert_superadmin();
+  return jsonb_build_object(
+    'jobs', (select coalesce(jsonb_agg(to_jsonb(j) || jsonb_build_object('late', job_late(j)) order by j.name), '[]') from job_runs j),
+    'db', db_cron_state(),
+    'orphans', (select jsonb_build_object('files', count(*), 'bytes', coalesce(sum(size), 0)) from orphan_files(100000)));
+end $$;
+
+-- Dijalankan pg_cron bersama pengaman kapasitas (tiap 5 menit): kabari superadmin bila tugas
+-- Worker berhenti, dan buang riwayat pg_cron yang lebih dari 14 hari.
+create or replace function jobs_watch() returns int
+language plpgsql security definer set search_path = public as $$
+declare j job_runs; a text; n int := 0;
+begin
+  for j in select * from job_runs loop
+    continue when not job_late(j);
+    n := n + 1;
+    for a in select superadmin_emails() loop
+      perform queue_email('job_late', a, 'urgent', 'job-late:' || j.name || ':' || a || ':' || (now() at time zone 'Asia/Jakarta')::date,
+                          jsonb_build_object('name', j.name, 'ok_at', j.ok_at, 'error', j.detail->>'error'));
+    end loop;
+  end loop;
+  if to_regclass('cron.job_run_details') is not null then
+    begin execute $q$ delete from cron.job_run_details where start_time < now() - interval '14 days' $q$;
+    exception when others then null; end;
+  end if;
+  return n;
+end $$;
+
 -- ---------- Tautan khusus acara (domain/<slug>) ----------------------
 
 -- Cek tautan sebelum disimpan: { ok, reason: invalid | taken }
@@ -3392,6 +3525,8 @@ revoke execute on function
   log_audit(text, text, jsonb), assert_owner(uuid), assert_superadmin(), assert_not_banned(),
   gen_code(), handle_new_user(), visible_photos(uuid), my_verified_email(),
   superadmin_ids(), assign_event_creator(uuid, text), claim_assigned_events(),
+  job_report(text, boolean, jsonb), job_late(job_runs), purge_due(int), purge_files(uuid, int), purge_finish(uuid, int),
+  orphan_files(int), r2_forget(text[]), db_cron_state(), jobs_watch(),
   open_now(events), late_shot_ok(events, int), stamp_event_closed(), owner_bytes(uuid), normalize_wa(text),
   due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]), r2_migration_batch(int),
   capacity_meters(), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),
@@ -3427,6 +3562,7 @@ grant execute on function
   admin_events(text, text, text, int, int), admin_users(text, text, int, int),
   admin_ban(uuid, boolean), admin_audit(int, int, text, text, timestamptz),
   event_stats(uuid), album_progress(uuid), admin_live_events(),
+  admin_jobs(), admin_orphans(int),
   admin_overdue_events(), admin_client_errors(int), log_client_error(uuid, text, text, text),
   valid_ornament(text), creation_state(), can_create_event(int, int),
   set_creation_mode(text, text, timestamptz, int, int), join_creation_waitlist(boolean),
@@ -3449,7 +3585,9 @@ do $$ begin
     grant execute on function due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]),
       r2_migration_batch(int), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),
       set_order_snap(text, text, text), midtrans_notify(text, text, text, text, numeric),
-      apply_order_paid(text, text) to service_role;
+      apply_order_paid(text, text),
+      job_report(text, boolean, jsonb), purge_due(int), purge_files(uuid, int), purge_finish(uuid, int),
+      r2_forget(text[]) to service_role;
   end if;
 end $$;
 

@@ -10,6 +10,7 @@
     "test:sql": "node tests/sql.test.mjs",
     "test:pay": "node tests/pay-worker.test.mjs",
     "test:r2": "node tests/r2-worker.test.mjs",
+    "test:jobs": "node tests/jobs-worker.test.mjs",
     "test:e2e": "node tests/e2e/run.mjs"
   },
   "dependencies": {

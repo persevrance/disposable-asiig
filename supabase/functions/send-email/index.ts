@@ -3,7 +3,7 @@
 //   urgent  langsung saat kejadian (trigger) + jaring pengaman tiap 5 menit (pg_cron)
 //   hourly  ringkasan per jam, satu email per penerima
 //   daily   ringkasan harian 07.00 WIB, satu email per penerima
-// Matikan "Verify JWT"; fungsi dijaga CRON_SECRET seperti purge-events.
+// Matikan "Verify JWT"; fungsi dijaga CRON_SECRET.
 //
 // Variabel lingkungan (Edge Functions -> Secrets):
 //   RESEND_API_KEY   dari resend.com (domain pengirim harus sudah diverifikasi)
@@ -11,7 +11,7 @@
 //   EMAIL_REPLY_TO   opsional, alamat balasan; bawaan halo@titippotret.my.id (layanan pelanggan)
 //   APP_URL          opsional, bawaan https://titippotret.my.id (tanpa garis miring di akhir);
 //                    dipakai untuk logo (APP_URL/email-logo.png) dan tombol di email
-//   CRON_SECRET      sama dengan yang dipakai purge-events dan disimpan di Vault
+//   CRON_SECRET      teks acak panjang, sama dengan yang disimpan di Vault
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY  tersedia otomatis
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -206,6 +206,20 @@ const KINDS: Record<string, {
     line: () => "Pembuatan acara dibatasi ke acara kecil (pemakaian ≥ 85%)",
     link: () => "/#/admin/pembuatan",
   },
+  job_late: {
+    subject: (p) => `Tugas otomatis berhenti: ${JOBS[String(p.name)] || p.name}`,
+    section: "Tugas otomatis",
+    line: (p) => `${JOBS[String(p.name)] || p.name}: terakhir berhasil ${p.ok_at ? tanggal(p.ok_at) : "belum pernah"}`,
+    link: () => "/#/admin",
+    body: (p) => [
+      `Tugas <b>${esc(JOBS[String(p.name)] || p.name)}</b> sudah lebih dari satu jam tidak berhasil dijalankan. Terakhir berhasil: ${p.ok_at ? tanggal(p.ok_at) : "belum pernah"}.`,
+      ...(p.error ? [`Galat terakhir: ${esc(p.error)}`] : []),
+      "Periksa Dashboard → Ringkasan → Tugas otomatis, dan log Worker di Cloudflare.",
+    ],
+  },
+};
+const JOBS: Record<string, string> = {
+  hapus_acara: "Hapus acara lewat tanggal", cek_pembayaran: "Cek pembayaran tertunda", notifikasi_album: "Notifikasi album terbuka",
 };
 // deno-lint-ignore no-explicit-any
 type P = Record<string, any>;

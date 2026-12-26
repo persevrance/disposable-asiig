@@ -379,7 +379,7 @@ function renderPayGate(status) {
   view.querySelector('[data-act="delete"]').onclick = async () => {
     if (!(await confirmDialog({ title: "Hapus draf acara?", text: `“${status.name}” dan pengaturannya dihapus. Belum ada pembayaran yang tercatat lunas untuk draf ini.`, ok: "Hapus draf", danger: true }))) return;
     try {
-      await deleteEventFiles(status.event_id, status.cover_path).catch(() => {});
+      await deleteEventFiles(status.event_id, status.cover_path);
       await rpc("delete_event", { p_event: status.event_id });
       toast("Draf dihapus.");
       location.hash = "#/";

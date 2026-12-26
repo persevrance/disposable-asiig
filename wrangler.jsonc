@@ -18,6 +18,8 @@
     // Alamat tak dikenal (tautan khusus acara, mis. /wisuda2026) menyajikan index.html
     "not_found_handling": "single-page-application"
   },
+  // Tugas otomatis tiap 10 menit: hapus acara lewat tanggal, cek pembayaran, notifikasi album (worker/jobs.js)
+  "triggers": { "crons": ["*/10 * * * *"] },
   "r2_buckets": [
     { "binding": "PHOTOS", "bucket_name": "disposable-asiig-photos" }
   ]
