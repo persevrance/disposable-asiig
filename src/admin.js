@@ -20,17 +20,15 @@ import {
   fmtRange, fromLocalInput, toLocalInput, downloadCsv, brandLockup, initial,
 } from "./ui.js";
 
-const TABS = [
-  ["ringkasan", "Ringkasan"],
-  ["acara", "Acara"],
-  ["pembuatan", "Pembuatan acara"],
-  ["keuangan", "Keuangan"],
-  ["pengguna", "Pengguna & peran"],
-  ["moderasi", "Moderasi"],
-  ["privasi", "Privasi"],
-  ["pengaturan", "Pengaturan"],
-  ["log", "Log"],
+// Menu superadmin, dikelompokkan. Layar lebar: sidebar. HP dan tablet: BAR di bawah layar + "Lainnya".
+const GROUPS = [
+  ["", [["ringkasan", "Ringkasan", "gridTab"]]],
+  ["Acara", [["acara", "Acara", "calendar"], ["pembuatan", "Pembuatan acara", "plus"], ["moderasi", "Moderasi", "flag"]]],
+  ["Bisnis", [["keuangan", "Keuangan", "wallet"], ["pengguna", "Pengguna & peran", "people"]]],
+  ["Sistem", [["privasi", "Privasi", "shield"], ["pengaturan", "Pengaturan", "panelTab"], ["log", "Log", "clock"]]],
 ];
+const TABS = GROUPS.flatMap(([, items]) => items);
+const BAR = ["ringkasan", "acara", "keuangan", "moderasi"];
 const CREATOR_TABS = ["acara"];
 const ALIASES = { peran: "pengguna" }; // tautan lama
 const PAGE = 25;
@@ -51,15 +49,24 @@ export async function renderAdmin(app, tab, { setView, me }) {
   const meta = me?.user_metadata || {};
   const who = meta.full_name || meta.name || me?.email || "";
   // Header: terang untuk pembuat acara, gelap untuk superadmin (desain TitipPotret)
+  const link = ([t, n, icon]) => `<a href="#/admin/${t}" data-nav="${t}" class="${t === tab ? "on" : ""}" ${t === tab ? 'aria-current="page"' : ""}>${ICON[icon]}<span>${esc(n)}</span></a>`;
+  const groups = (items) => GROUPS.map(([g, list]) => [g, list.filter(([t]) => items(t))]).filter(([, list]) => list.length)
+    .map(([g, list]) => `<div class="side-group"${g ? ` role="group" aria-label="${g}"` : ""}>${g ? `<span class="side-lbl" aria-hidden="true">${g}</span>` : ""}${list.map(link).join("")}</div>`).join("");
+  const inMore = superadmin && !BAR.includes(tab);
   const view = el(`
-    <div class="admin-shell">
+    <div class="admin-shell${superadmin ? " has-side" : ""}">
+      ${superadmin ? `<aside class="admin-side">
+        <div class="side-brand"><a class="admin-logo" href="#/" aria-label="TitipPotret, kembali ke beranda">${brandLockup(32, { dark: true })}</a><span class="admin-badge">Superadmin</span></div>
+        <nav class="side-nav" aria-label="Navigasi dashboard">${groups(() => true)}</nav>
+        <button type="button" class="side-account" data-act="account" aria-haspopup="dialog"><span class="avatar-btn" aria-hidden="true">${initial(who)}</span><span><b>${esc(who)}</b><small>Akun dan tema</small></span></button>
+      </aside>` : ""}
       <header class="admin-head${superadmin ? " dark" : ""}">
         <div class="admin-head-in">
           <a class="admin-logo" href="#/" aria-label="TitipPotret, kembali ke beranda">${brandLockup(34, { dark: superadmin })}</a>
           ${superadmin ? `<span class="admin-badge">Superadmin</span>` : ""}
-          <nav class="admin-nav" aria-label="Navigasi dashboard">
+          ${superadmin ? "" : `<nav class="admin-nav" aria-label="Navigasi dashboard">
             ${tabs.map(([t, n]) => `<a href="#/admin/${t}" class="${t === tab ? "on" : ""}" ${t === tab ? 'aria-current="page"' : ""}>${label(t, n)}</a>`).join("")}
-          </nav>
+          </nav>`}
           <button type="button" class="avatar-btn" data-act="account" aria-label="Akun: ${esc(who)}" aria-haspopup="dialog">${initial(who)}</button>
         </div>
       </header>
@@ -70,14 +77,15 @@ export async function renderAdmin(app, tab, { setView, me }) {
         </div>
         <div class="admin-body"><p class="hint">Memuat…</p></div>
       </main>
+      ${superadmin ? `<nav class="admin-bar" aria-label="Menu dashboard">
+        ${BAR.map((t) => link(TABS.find(([x]) => x === t))).join("")}
+        <button type="button" data-act="nav-more" class="${inMore ? "on" : ""}" aria-haspopup="dialog">${ICON.more}<span>Lainnya</span></button>
+      </nav>` : ""}
     </div>`);
   setView(view);
-  // HP: menu bisa digeser; pastikan tab yang sedang dibuka terlihat
-  const nav = view.querySelector(".admin-nav"), on = nav.querySelector(".on");
-  if (on) nav.scrollLeft += on.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - on.offsetWidth) / 2;
   const body = view.querySelector(".admin-body");
   // Menu akun: kembali ke beranda, tema tampilan, keluar
-  view.querySelector('[data-act="account"]').onclick = () => {
+  const account = () => {
     const { box, close } = modal(`
       <div class="account-menu">
         <div class="am-head"><span class="avatar-btn">${initial(who)}</span><div><b>${esc(who)}</b><small>${esc(me?.email || "")}</small></div></div>
@@ -97,14 +105,26 @@ export async function renderAdmin(app, tab, { setView, me }) {
       location.hash = "#/";
     };
   };
+  view.querySelectorAll('[data-act="account"]').forEach((b) => (b.onclick = account));
   // Angka yang menunggu tindakan di menu: laporan foto, pengajuan pembuat acara, permintaan data
+  const counts = {};
+  const count = (n) => `<span class="nav-count" aria-label="${n} menunggu">${n}</span>`;
+  const mark = (root) => root.querySelectorAll("[data-nav]").forEach((a) => {
+    a.querySelector(".nav-count")?.remove();
+    if (counts[a.dataset.nav] > 0) a.insertAdjacentHTML("beforeend", count(counts[a.dataset.nav]));
+  });
+  // HP: menu di luar bilah bawah, dengan kelompok yang sama seperti sidebar
+  view.querySelector('[data-act="nav-more"]')?.addEventListener("click", () => {
+    const { box, close } = modal(`<div class="more-menu"><div class="mm-head"><h3>Menu lainnya</h3><button type="button" class="btn ghost icon-btn" data-act="close" aria-label="Tutup">${ICON.close}</button></div><nav aria-label="Menu lainnya">${groups((t) => !BAR.includes(t))}</nav></div>`);
+    box.classList.add("bottom");
+    mark(box);
+    box.addEventListener("click", (e) => { if (e.target.closest("a, [data-act=close]")) close(); });
+  });
   if (superadmin) rpc("admin_overview").then((o) => {
-    const set = (t, n) => {
-      const a = view.querySelector(`.admin-nav a[href="#/admin/${t}"]`);
-      if (a && n > 0) a.insertAdjacentHTML("beforeend", ` <span class="nav-count" aria-label="${n} menunggu">${n}</span>`);
-    };
-    set("moderasi", o.reports_open); set("pengguna", o.creator_requests_open); set("privasi", o.data_requests_open);
-    set("pembuatan", o.events_review);
+    Object.assign(counts, { moderasi: o.reports_open, pengguna: o.creator_requests_open, privasi: o.data_requests_open, pembuatan: o.events_review });
+    mark(view);
+    const rest = Object.entries(counts).reduce((a, [t, n]) => a + (BAR.includes(t) ? 0 : n || 0), 0);
+    if (rest) view.querySelector('[data-act="nav-more"]').insertAdjacentHTML("beforeend", count(rest));
   }).catch(() => {});
   const render = { ringkasan, acara, pembuatan, keuangan, pengguna, moderasi, privasi, pengaturan, log }[tab];
   try { await render(body, me, role); }
@@ -1830,6 +1850,8 @@ function storageDialog(r) {
 // ---------- Pengaturan global ----------
 async function pengaturan(body) {
   const s = await rpc("get_settings");
+  const shots = shotOptions(s), shotReady = Boolean(s.shot_options); // kolomnya ada setelah v2.sql terbaru dijalankan
+  s.shot_options = shots;
   const view = el(`
     <form class="card settings">
       <h3>Pengaturan global</h3>
@@ -1842,28 +1864,6 @@ async function pengaturan(body) {
           <input type="number" name="max_members_limit" min="1" max="5000" value="${s.max_members_limit}" /></label>
       </fieldset>
 
-      <fieldset><legend>Batas bawaan pembuat acara baru</legend>
-        <label>Maks. acara yang boleh dibuat
-          <input type="number" name="creator_event_limit" min="0" max="10000" placeholder="Tanpa batas" value="${s.creator_event_limit ?? ""}" /></label>
-        <label>Kuota storage (MB)
-          <input type="number" name="creator_storage_mb" min="1" max="10000000" placeholder="Tanpa batas" value="${s.creator_storage_mb ?? ""}" /></label>
-        <p class="hint">Diberikan saat seseorang dijadikan pembuat acara. Batas orang yang sudah punya peran tidak berubah; atur satu per satu di Pengguna & peran.</p>
-      </fieldset>
-
-  const shots = shotOptions(s), shotReady = Boolean(s.shot_options); // kolomnya ada setelah v2.sql terbaru dijalankan
-  s.shot_options = shots;
-      <fieldset><legend>Foto</legend>
-        <label>Resolusi foto (sisi terpanjang)
-          <select name="photo_max_side">${RESOLUTIONS.map((r) => `<option value="${r}" ${r === s.photo_max_side ? "selected" : ""}>${r} px${resNote(r)}</option>`).join("")}</select></label>
-        <p class="hint">Resolusi sebenarnya dibatasi kamera dan browser HP. Safari iPhone biasanya memberi 1920–4032 px. Semakin tinggi, semakin cepat storage penuh.</p>
-        <label>Kualitas JPEG: <b class="qv">${s.jpeg_quality}</b>
-          <input type="range" name="jpeg_quality" min="60" max="95" step="1" value="${s.jpeg_quality}" /></label>
-        <label>Efek film bawaan acara baru
-          <select name="default_film">${Object.entries(FILMS).map(([id, f]) => `<option value="${id}" ${id === s.default_film ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
-      </fieldset>
-
-      <fieldset><legend>Penyimpanan foto</legend>
-        <label>Lokasi foto baru
       <fieldset class="shot-set" ${shotReady ? "" : "disabled"}><legend>Potretan per peserta</legend>
         ${shotReady ? "" : `<p class="hint bad">Belum bisa diubah: jalankan supabase/v2.sql terbaru dulu.</p>`}
         <label>Pilihan cepat
@@ -1880,6 +1880,26 @@ async function pengaturan(body) {
         <p class="hint">Pembuat acara tetap bisa menggantinya. Angka awal menentukan harga pertama yang mereka lihat. Acara yang sudah dibuat tidak berubah.</p>
       </fieldset>
 
+      <fieldset><legend>Batas bawaan pembuat acara baru</legend>
+        <label>Maks. acara yang boleh dibuat
+          <input type="number" name="creator_event_limit" min="0" max="10000" placeholder="Tanpa batas" value="${s.creator_event_limit ?? ""}" /></label>
+        <label>Kuota storage (MB)
+          <input type="number" name="creator_storage_mb" min="1" max="10000000" placeholder="Tanpa batas" value="${s.creator_storage_mb ?? ""}" /></label>
+        <p class="hint">Diberikan saat seseorang dijadikan pembuat acara. Batas orang yang sudah punya peran tidak berubah; atur satu per satu di Pengguna & peran.</p>
+      </fieldset>
+
+      <fieldset><legend>Foto</legend>
+        <label>Resolusi foto (sisi terpanjang)
+          <select name="photo_max_side">${RESOLUTIONS.map((r) => `<option value="${r}" ${r === s.photo_max_side ? "selected" : ""}>${r} px${resNote(r)}</option>`).join("")}</select></label>
+        <p class="hint">Resolusi sebenarnya dibatasi kamera dan browser HP. Safari iPhone biasanya memberi 1920–4032 px. Semakin tinggi, semakin cepat storage penuh.</p>
+        <label>Kualitas JPEG: <b class="qv">${s.jpeg_quality}</b>
+          <input type="range" name="jpeg_quality" min="60" max="95" step="1" value="${s.jpeg_quality}" /></label>
+        <label>Efek film bawaan acara baru
+          <select name="default_film">${Object.entries(FILMS).map(([id, f]) => `<option value="${id}" ${id === s.default_film ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
+      </fieldset>
+
+      <fieldset><legend>Penyimpanan foto</legend>
+        <label>Lokasi foto baru
           <select name="storage_backend">
             <option value="supabase" ${s.storage_backend !== "r2" ? "selected" : ""}>Supabase Storage</option>
             <option value="r2" ${s.storage_backend === "r2" ? "selected" : ""}>Cloudflare R2</option>
@@ -1928,26 +1948,6 @@ async function pengaturan(body) {
   const f = view.elements;
   view.querySelectorAll(":scope > fieldset").forEach((s) => foldOnPhone(s));
   f.jpeg_quality.oninput = () => { view.querySelector(".qv").textContent = f.jpeg_quality.value; };
-  const optNum = (v) => (v.trim() === "" ? null : Number(v));
-  const read = () => ({
-    max_shots_limit: Number(f.max_shots_limit.value),
-    max_members_limit: Number(f.max_members_limit.value),
-    storage_quota_mb: Number(f.storage_quota_mb.value),
-    r2_quota_mb: Number(f.r2_quota_mb.value),
-    creator_event_limit: optNum(f.creator_event_limit.value),
-    creator_storage_mb: optNum(f.creator_storage_mb.value),
-    photo_max_side: Number(f.photo_max_side.value),
-    jpeg_quality: Number(f.jpeg_quality.value),
-    default_film: f.default_film.value,
-    flash_enabled: f.flash_enabled.checked,
-    mirror_preview: f.mirror_preview.checked,
-    mirror_photo: f.mirror_photo.checked,
-    storage_backend: f.storage_backend.value,
-    vapid_public_key: f.vapid_public_key.value.trim() || null,
-    email_enabled: f.email_enabled.checked,
-    email_daily_cap: Number(f.email_daily_cap.value),
-  });
-  // Tandai kuota yang dipakai foto baru, ikut pilihan lokasi
   // Pilihan cepat potretan: angka yang diketik langsung menjadi pilihan label klasik
   let classic = shots.classic;
   const shotErr = view.querySelector("#shot-err"), clBox = view.querySelector(".shot-classic .chips");
@@ -1966,11 +1966,31 @@ async function pengaturan(body) {
     classic = b.dataset.classic ? Number(b.dataset.classic) : null;
     drawClassic(); clBox.querySelector('[aria-checked="true"]').focus();
   };
+  const optNum = (v) => (v.trim() === "" ? null : Number(v));
+  const read = () => ({
+    max_shots_limit: Number(f.max_shots_limit.value),
+    max_members_limit: Number(f.max_members_limit.value),
+    shot_options: { presets: parsePresets(f.shot_presets.value), classic, default: Number(f.shot_default.value), types: Object.fromEntries(SHOT_TYPES.map(([id]) => [id, Number(f[`shot_${id}`].value)])) },
+    storage_quota_mb: Number(f.storage_quota_mb.value),
+    r2_quota_mb: Number(f.r2_quota_mb.value),
+    creator_event_limit: optNum(f.creator_event_limit.value),
+    creator_storage_mb: optNum(f.creator_storage_mb.value),
+    photo_max_side: Number(f.photo_max_side.value),
+    jpeg_quality: Number(f.jpeg_quality.value),
+    default_film: f.default_film.value,
+    flash_enabled: f.flash_enabled.checked,
+    mirror_preview: f.mirror_preview.checked,
+    mirror_photo: f.mirror_photo.checked,
+    storage_backend: f.storage_backend.value,
+    vapid_public_key: f.vapid_public_key.value.trim() || null,
+    email_enabled: f.email_enabled.checked,
+    email_daily_cap: Number(f.email_daily_cap.value),
+  });
+  // Tandai kuota yang dipakai foto baru, ikut pilihan lokasi
   const syncQuota = () => view.querySelectorAll("[data-quota]").forEach((l) => l.classList.toggle("active", l.dataset.quota === f.storage_backend.value));
   f.storage_backend.addEventListener("change", syncQuota);
   syncQuota();
   // R2: status Worker dan pemindahan foto lama
-    shot_options: { presets: parsePresets(f.shot_presets.value), classic, default: Number(f.shot_default.value), types: Object.fromEntries(SHOT_TYPES.map(([id]) => [id, Number(f[`shot_${id}`].value)])) },
   const statusEl = view.querySelector(".r2-status");
   const migrateBtn = view.querySelector('[data-act="migrate"]');
   let r2ok = false;
@@ -2004,6 +2024,9 @@ async function pengaturan(body) {
       if (input.type === "checkbox") input.checked = v; else input.value = v ?? "";
     }
     f.jpeg_quality.oninput();
+    f.shot_presets.value = SHOT_DEFAULTS.presets.join(", "); classic = SHOT_DEFAULTS.classic; drawClassic();
+    f.shot_default.value = SHOT_DEFAULTS.default;
+    for (const [id] of SHOT_TYPES) f[`shot_${id}`].value = SHOT_DEFAULTS.types[id];
     syncQuota();
     toast("Nilai bawaan diisi. Periksa lalu Simpan.");
   };
@@ -2026,9 +2049,6 @@ async function pengaturan(body) {
   };
 }
 
-    f.shot_presets.value = SHOT_DEFAULTS.presets.join(", "); classic = SHOT_DEFAULTS.classic; drawClassic();
-    f.shot_default.value = SHOT_DEFAULTS.default;
-    for (const [id] of SHOT_TYPES) f[`shot_${id}`].value = SHOT_DEFAULTS.types[id];
 // Nilai bawaan di supabase/v2.sql (app_settings)
 const SETTING_DEFAULTS = {
   max_shots_limit: 100, max_members_limit: 300, storage_quota_mb: 1024, r2_quota_mb: 10240,
@@ -2047,7 +2067,9 @@ const SETTING_LABELS = {
   storage_backend: "Lokasi foto baru", vapid_public_key: "Kunci VAPID",
   email_enabled: "Notifikasi email", email_daily_cap: "Batas email per hari", shot_options: "Potretan per peserta",
 };
+const shotText = (o) => `${o.presets.map((v) => (v === o.classic ? `${v} klasik` : v)).join(", ")}; awal ${[...SHOT_TYPES.map(([id, n]) => `${n} ${o.types[id]}`), `Lainnya ${o.default}`].join(", ")}`;
 function settingText(k, v) {
+  if (k === "shot_options") return shotText(v);
   if (k === "storage_backend") return v === "r2" ? "Cloudflare R2" : "Supabase Storage";
   if (k === "vapid_public_key") return v ? `${String(v).slice(0, 10)}…` : "kosong (notifikasi mati)";
   if (v === null || v === undefined || v === "") return "tanpa batas";
@@ -2067,9 +2089,7 @@ function changesDialog(rows) {
         <ul class="changes">${rows.map(([l, a, b]) => `<li><span>${esc(l)}</span><span><s>${esc(a)}</s> → <b>${esc(b)}</b></span></li>`).join("")}</ul>
         <div class="dialog-actions">
           <button class="btn ghost" data-act="no">Batal</button>
-const shotText = (o) => `${o.presets.map((v) => (v === o.classic ? `${v} klasik` : v)).join(", ")}; awal ${[...SHOT_TYPES.map(([id, n]) => `${n} ${o.types[id]}`), `Lainnya ${o.default}`].join(", ")}`;
           <button class="btn primary" data-act="yes" autofocus>Simpan</button>
-  if (k === "shot_options") return shotText(v);
         </div>
       </div>`, { onClose: () => resolve(ok) });
     box.querySelector('[data-act="no"]').onclick = close;
@@ -2109,6 +2129,7 @@ function describeChange(k, v) {
     case "reveal_at": return v ? `cuci film ${fmtDate(v)}` : "tanpa cuci film";
     case "purge_at": return v ? `rencana hapus ${fmtDate(v)}` : "tanpa rencana hapus";
     case "photo_max_side": return v ? `resolusi ${v} px` : "resolusi ikut global";
+    case "shot_options": return `pilihan potretan ${shotText(shotOptions({ shot_options: v }))}`;
     case "welcome_text": return "mengubah kalimat sambutan";
     case "starts_at": return v ? `mulai ${fmtDate(v)}` : "tanpa waktu mulai";
     case "ends_at": return v ? `selesai ${fmtDate(v)}` : "tanpa waktu selesai";
@@ -2129,7 +2150,6 @@ function describe(r) {
     case "bayar_acara": return `membayar ${rp(d.amount)} untuk acara “${d.name || t}” (${d.kind === "upgrade" ? "upgrade" : "baru"} ${d.unlimited ? "Unlimited" : `${d.guests} tamu × ${d.shots}`}${d.keep_days ? `, simpan ${d.keep_days} hari` : ""}, ${d.order})`;
     case "refund_acara": return `pengembalian dana ${rp(d.amount)} untuk acara “${d.name || t}” (${d.order})`;
     case "kode_promo": return `menyimpan kode promo ${r.target}`;
-    case "shot_options": return `pilihan potretan ${shotText(shotOptions({ shot_options: v }))}`;
     case "ubah_status_bayar": return `mengubah status bayar acara “${t}” menjadi ${({ free: "gratis", draft: "draf", paid: "lunas" })[d.status] || d.status}`;
     case "hapus_acara": return `menghapus acara “${d.name || t}”${d.files !== undefined ? ` (${d.files} file)` : ""}`;
     case "ganti_kode": return `mengganti kode undangan acara “${t}”`;
