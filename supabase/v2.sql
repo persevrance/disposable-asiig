@@ -1163,6 +1163,11 @@ begin
        or e.purge_at > coalesce(e.ends_at, e.starts_at, e.created_at) + make_interval(days => e.keep_days)) then
     e.purge_at := coalesce(e.ends_at, e.starts_at, e.created_at) + make_interval(days => e.keep_days);
   end if;
+  -- Superadmin memperpanjang masa simpan atau jadwal: rencana hapus ikut mundur, tidak pernah dimajukan
+  if v_admin and not p_patch ? 'purge_at' and exists (select 1 from events o where o.id = p_event
+       and (o.keep_days is distinct from e.keep_days or o.ends_at is distinct from e.ends_at)) then
+    e.purge_at := greatest(e.purge_at, coalesce(e.ends_at, e.starts_at, e.created_at) + make_interval(days => e.keep_days));
+  end if;
   if p_patch ? 'slug' then
     e.slug := nullif(lower(trim(coalesce(p_patch->>'slug', ''))), '');
     if e.slug is not null and not valid_slug(e.slug) then raise exception 'TAUTAN_TIDAK_VALID'; end if;
@@ -3062,22 +3067,25 @@ returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare q jsonb; e events%rowtype; v_credit int := 0; v_sub int; v_disc int := 0; v_err text;
         v_keep int; v_keep_fee int; v_keep_credit int := 0; v_paid boolean := false; v_resched int := 0;
-        v_extra int := 0; v_extra_due int := 0;
+        v_extra int := 0; v_extra_due int := 0; v_days int := 0;
 begin
   q := price_quote_raw(p_guests, p_shots, p_unlimited);
   if p_event is not null then
     select * into e from events where id = p_event;
     if found and can_manage(p_event) and e.pay_status <> 'draft' then
       v_paid := true;
-      if e.pay_status = 'paid' then v_credit := e.price_basis; end if;
-      v_keep_credit := e.keep_basis;
+      -- Yang sudah dimiliki acara tidak ditagih lagi, termasuk yang diberikan superadmin tanpa bayar
+      v_credit := greatest(e.price_basis, (price_quote_raw(e.max_members, e.max_shots, e.unlimited)->>'total')::int);
+      v_keep_credit := greatest(e.keep_basis, keep_fee(e.keep_days));
+      v_days := event_extra_days(e.starts_at, e.ends_at);
       if p_ends_at is not null then v_resched := reschedule_fee(e.ends_at, p_ends_at); end if;
     end if;
     -- Hari tambahan di luar event_base_hours, dikurangi yang sudah dibayar
     if found and can_manage(p_event) then
-      v_extra := greatest(e.extra_days_paid, event_extra_days(e.starts_at,
+      v_days := greatest(v_days, e.extra_days_paid);
+      v_extra := greatest(v_days, event_extra_days(e.starts_at,
                    case when v_paid then coalesce(p_ends_at, e.ends_at) else e.ends_at end));
-      v_extra_due := extra_day_fee(v_extra - e.extra_days_paid);
+      v_extra_due := extra_day_fee(v_extra - v_days);
     end if;
   else
     v_extra := event_extra_days(p_starts_at, p_ends_at);
@@ -3102,7 +3110,7 @@ begin
                                  'keep_due', greatest(0, v_keep_fee - v_keep_credit),
                                  'ends_at', case when v_paid then p_ends_at end, 'old_ends_at', e.ends_at,
                                  'reschedule_fee', v_resched,
-                                 'extra_days', v_extra, 'extra_days_paid', coalesce(e.extra_days_paid, 0),
+                                 'extra_days', v_extra, 'extra_days_paid', v_days,
                                  'extra_day_fee', v_extra_due,
                                  'amount', v_sub - v_disc + greatest(0, v_keep_fee - v_keep_credit) + v_resched + v_extra_due,
                                  -- Biaya layanan pembayaran per metode yang hidup (ditambahkan ke amount)
@@ -3203,7 +3211,7 @@ declare
   v_code text := nullif(upper(trim(coalesce(p_promo, ''))), ''); v_gate jsonb; v_id text;
   v_method text := nullif(lower(trim(coalesce(p_method, ''))), '');
   v_unl boolean; v_keep int; v_keep_total int; v_keep_due int;
-  v_ends timestamptz; v_resched int := 0; v_base int; v_fee int; v_extra int; v_extra_due int;
+  v_ends timestamptz; v_resched int := 0; v_base int; v_fee int; v_extra int; v_extra_due int; v_days int;
 begin
   perform assert_not_banned();
   select * into s from app_settings;
@@ -3229,6 +3237,7 @@ begin
     if v_r < 1 or v_r > shots_cap() then raise exception 'JATAH_MELEBIHI_BATAS'; end if;
   end if;
   v_keep_total := keep_fee(v_keep);
+  v_days := e.extra_days_paid;
   if e.pay_status = 'draft' then
     v_kind := 'new';
     v_keep_due := v_keep_total;
@@ -3246,12 +3255,14 @@ begin
       v_resched := reschedule_fee(e.ends_at, v_ends);
     end if;
     if v_unl = e.unlimited and v_g = e.max_members and v_r = e.max_shots and v_keep <= e.keep_days
-       and v_ends is null and event_extra_days(e.starts_at, e.ends_at) <= e.extra_days_paid then
+       and v_ends is null then
       raise exception 'TIDAK_ADA_PERUBAHAN';
     end if;
     if v_keep < e.keep_days then v_keep := e.keep_days; v_keep_total := keep_fee(v_keep); end if;
-    if e.pay_status = 'paid' then v_credit := e.price_basis; end if;
-    v_keep_due := greatest(0, v_keep_total - e.keep_basis);
+    -- Hanya selisih dari yang sudah dimiliki acara (sama dengan price_quote)
+    v_credit := greatest(e.price_basis, (price_quote_raw(e.max_members, e.max_shots, e.unlimited)->>'total')::int);
+    v_keep_due := greatest(0, v_keep_total - greatest(e.keep_basis, keep_fee(e.keep_days)));
+    v_days := greatest(v_days, event_extra_days(e.starts_at, e.ends_at));
   end if;
   -- Status pembuatan acara (Tutup / Hanya acara kecil) juga menahan pembayaran, tapi hanya bila
   -- acaranya baru atau membesar; perpanjang masa simpan dan ubah jadwal saja tetap boleh
@@ -3266,8 +3277,8 @@ begin
   if v_code is not null and v_sub > 0 then v_disc := promo_discount(v_code, v_sub); end if;
   if v_disc = 0 then v_code := null; end if;
   -- Hari tambahan menurut jadwal (jadwal selesai baru bila diubah lewat pesanan ini)
-  v_extra := greatest(e.extra_days_paid, event_extra_days(e.starts_at, coalesce(v_ends, e.ends_at)));
-  v_extra_due := extra_day_fee(v_extra - e.extra_days_paid);
+  v_extra := greatest(v_days, event_extra_days(e.starts_at, coalesce(v_ends, e.ends_at)));
+  v_extra_due := extra_day_fee(v_extra - v_days);
   v_base := v_sub - v_disc + v_keep_due + v_resched + v_extra_due;
   -- Draf yang diubah menjadi ukuran gratis tetap memakai jatah acara gratis (sama dengan create_event)
   if v_kind = 'new' and v_list + v_keep_total + v_extra_due = 0 and not is_superadmin()

@@ -292,10 +292,9 @@ export async function renderPanel(root, status, { reload, home }) {
             <label class="check"><input type="checkbox" name="reveal" ${status.reveal_at ? "checked" : ""}/> Mode cuci film: semua foto tampil bersamaan pada</label>
             <input type="datetime-local" name="reveal_at" aria-label="Waktu cuci film" value="${toLocalInput(status.reveal_at)}" />
             ${
-              // Rencana hapus foto hanya untuk superadmin; untuk pembuat acara server mengaturnya
-              // otomatis = (selesai / mulai / dibuat) + masa simpan (set_event)
-              status.is_admin
-                ? `<label style="margin-top:.75rem">Rencana hapus foto <input type="date" name="purge_at" value="${status.purge_at ? toLocalInput(status.purge_at).slice(0, 10) : ""}" /></label>`
+              // Tanggal hapus mengikuti jadwal selesai + masa simpan (server); diubah hanya lewat Upgrade acara
+              status.purge_at
+                ? `<p class="hint purge-note">Foto dihapus otomatis ${esc(fmtDate(status.purge_at))}. Perpanjang lewat <b>Upgrade acara</b> → Simpan foto.</p>`
                 : ""
             }
             <label class="check"><input type="checkbox" name="invite_only" ${status.invite_only ? "checked" : ""}/> Hanya email di daftar undangan</label>
@@ -383,7 +382,7 @@ export async function renderPanel(root, status, { reload, home }) {
     });
   let membersNow = null;
   paymentsOn().then((on) => {
-    if (!on || status.pay_status === "draft") return;
+    if ((!on && !status.is_admin) || status.pay_status === "draft") return;
     const b = view.querySelector('[data-act="upgrade"]');
     b.hidden = false;
     b.onclick = () =>
@@ -682,10 +681,6 @@ export async function renderPanel(root, status, { reload, home }) {
       reveal_at: reveal,
       invite_only: f.invite_only.checked,
     };
-    if (f.purge_at)
-      patch.purge_at = f.purge_at.value
-        ? new Date(f.purge_at.value + "T00:00").toISOString()
-        : null;
     // Tema kolase: semua ornamen dicentang = tanpa batasan; ornamen bawaan selalu ikut diizinkan
     const allowed = [
       ...form.querySelectorAll('[name="cl_allowed"]:checked'),

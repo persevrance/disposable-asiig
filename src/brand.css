@@ -1320,3 +1320,5 @@ body:has(.admin-bar) #toast { bottom: calc(92px + env(safe-area-inset-bottom)); 
   .admin-bar > * { font-size: .6875rem; letter-spacing: -.01em; }
   .has-side .admin-head-in { padding-left: 1rem; padding-right: 1rem; gap: .5rem; }
 }
+.tb-btns:has(.up-gift) { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.tb-sum:disabled { cursor: default; opacity: 1; }

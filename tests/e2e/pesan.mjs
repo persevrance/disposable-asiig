@@ -105,6 +105,24 @@ export default async function ({ S, ok, phone, bodyText }) {
   ok((await bodyText(pg)).includes(o3), "Lanjutkan pembayaran membuka pesanan yang sama");
   await pg.click(".pay-x");
 
+  // Acara buatan superadmin (tidak pernah dibayar): hanya selisihnya yang ditagih
+  const gift = (await S.call(1, `select create_event('Hadiah', 12, 80, false, null, false, 30, '2027-05-01T10:00+07', '2027-05-01T20:00+07') id`))[0].id;
+  const boss = await wire(await phone(1), 1);
+  await boss.open(`#/e/${gift}/panel`); await boss.waitForSelector('[data-act="upgrade"]:not([hidden])'); await boss.click('[data-act="upgrade"]'); await boss.waitForSelector(".upgrade");
+  const bar = async () => [num(await boss.innerText(".tb-num")), await boss.locator(".tb-lines > div").count()];
+  ok((await bar()).join() === "0,0", "acara tanpa pembayaran: sebelum ada perubahan totalnya Rp0 tanpa rincian");
+  await boss.click('[data-fold="keep"] summary'); await boss.click('.upgrade [data-keep] >> nth=1'); await boss.waitForTimeout(200);
+  const add = num(await boss.innerText('.upgrade [data-keep][aria-checked="true"] small'));
+  ok((await bar()).join() === `${add},1`, `perpanjang simpan: hanya selisihnya (${add})`);
+  if (process.env.SHOT) await boss.screenshot({ path: process.env.SHOT + "/gift.png" });
+  await boss.click('[data-act="gift"]'); await boss.waitForTimeout(300); await boss.click('.modal:last-of-type .dialog-actions .btn:not(.ghost), .modal:last-of-type .btn.primary >> nth=-1'); await boss.waitForTimeout(900);
+  const gr = (await S.q(`select keep_days, purge_at::date - ends_at::date d, (select count(*) from orders where event_id = $1) n from events where id = $1`, [gift]))[0];
+  ok(gr.keep_days > 30 && Number(gr.d) === gr.keep_days && Number(gr.n) === 0, `superadmin: terapkan tanpa bayar, tanggal hapus ikut (${gr.keep_days} hari)`);
+  await boss.open(`#/e/${gift}/panel`); await boss.click(".subtabs [data-tab=pengaturan]"); await boss.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+  ok(await boss.locator('[name="purge_at"]').count() === 0 && /Foto dihapus otomatis/.test(await boss.innerText(".purge-note")), "Pengaturan: tanggal hapus hanya keterangan, tanpa isian");
+  if (process.env.SHOT) { await boss.locator(".purge-note").scrollIntoViewIfNeeded(); await boss.screenshot({ path: process.env.SHOT + "/purge.png" }); }
+  ok(!(await pg.locator('[data-act="gift"]').count()) && !boss.errors.length, `pembuat acara tidak melihat tombol tanpa bayar ${boss.errors}`);
+
   // Unlimited dan ukuran gratis
   await pg.open("#/buat"); await pg.fill('[name="name"]', "Uji Unlimited"); await pg.fill('[name="starts"]', "2027-06-01T10:00"); await pg.fill('[name="ends"]', "2027-06-01T20:00"); await next();
   await pg.click('[data-set="unlimited"][data-v="true"]'); await next(); await pg.click('[data-act="skip"]'); await pg.waitForSelector('[data-act="pay"]');

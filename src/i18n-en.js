@@ -633,7 +633,7 @@ export default {
   "Diskon jumlah tamu ({n}%)": "Guest-count discount ({n}%)",
   "Penyesuaian ke pembayaran minimum": "Adjusted to the minimum payment",
   "Pembulatan ke atas per Rp1.000": "Rounded up to the nearest Rp1,000",
-  "Sudah dibayar (sebelum promo)": "Already paid (before promo)",
+  "Paketmu sekarang": "Your current package", "tidak dibayar lagi": "not charged again", "cukup selisihnya": "just the difference",
   "Hari tambahan": "Extra days",
   "{n} hari × {rp}": "{n} days × {rp}",
   "Ubah jadwal selesai": "Change the end time",

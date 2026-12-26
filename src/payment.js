@@ -6,7 +6,7 @@ import { supabase, rpc, friendly } from "./supabase.js";
 import { rp, shotsCap, estimate } from "./price.js";
 import { shotPresets } from "./shots.js";
 import { priceLines, totalBar, bindTotalBar, setTotal, money, sizeField, bindSizeFields, shotsInfo, guestsInfo, infoHtml, keepChoices } from "./price-view.js";
-import { esc, toast, modal, keepPlace, fmtRange, fmtDate, toLocalInput, fromLocalInput, ICON } from "./ui.js";
+import { esc, toast, modal, confirmDialog, keepPlace, fmtRange, fmtDate, toLocalInput, fromLocalInput, ICON } from "./ui.js";
 
 // Pilihan cepat jumlah tamu
 const G_PRESETS = [25, 50, 100, 150, 200, 300, 500];
@@ -434,10 +434,10 @@ export async function openUpgrade(ev, { members = null, onPaid, onClose } = {}) 
           ${q.extra_day_fee || !later ? `<small class="hint">Acara lebih dari ${cfg.event_base_hours ?? 24} jam dari waktu mulai ditambah ${rp(cfg.extra_day_price ?? 25000)} per hari tambahan.</small>` : ""}`)}
         ${keepOpts.length > 1 ? fold("keep", "Simpan foto", `${ev.keep_days} hari`, c.keep ? `${st.keepDays} hari` : "", `
           <div class="cr-opts" role="radiogroup" aria-label="Simpan foto">${keepOpts.map(({ days, fee }) => {
-            const due = Math.max(0, fee - (ev.keep_basis || 0));
+            const due = Math.max(0, fee - q.keep_credit);
             return `<button type="button" class="cr-pick" role="radio" data-keep="${days}" aria-checked="${days === st.keepDays}"><b>${days} hari</b><small>${days === ev.keep_days ? "sekarang" : due ? `+${rp(due)}` : "Gratis"}</small></button>`; }).join("")}</div>`) : ""}
         ${totalBar({ label: "Bayar selisih", total: rp(q.amount), note: same ? "belum ada perubahan" : q.amount ? "belum termasuk biaya layanan" : "", lines: priceLines(cfg, q, st),
-          buttons: `<button type="button" class="btn primary" data-act="next" ${same || bad ? "disabled" : ""}>${same ? "Pilih yang mau diubah" : q.amount ? "Lanjut ke pembayaran" : "Simpan tanpa biaya"}</button>` })}
+          buttons: `${cfg.payments_enabled ? `<button type="button" class="btn primary" data-act="next" ${same || bad ? "disabled" : ""}>${same ? "Pilih yang mau diubah" : q.amount ? "Lanjut ke pembayaran" : "Simpan tanpa biaya"}</button>` : ""}${ev.is_admin && (q.amount || !cfg.payments_enabled) && !same && !bad ? `<button type="button" class="btn up-gift" data-act="gift">Terapkan tanpa bayar</button>` : ""}` })}
       </div>`;
   }
   function render() {
@@ -454,13 +454,21 @@ export async function openUpgrade(ev, { members = null, onPaid, onClose } = {}) 
       render();
     });
     host.querySelector('[data-act="ends-reset"]')?.addEventListener("click", () => { st.ends = null; render(); });
-    host.querySelector('[data-act="next"]').onclick = () => {
+    host.querySelector('[data-act="gift"]')?.addEventListener("click", async () => {
+      const c = changed();
+      if (!(await confirmDialog({ title: "Terapkan tanpa bayar?", text: "Khusus superadmin. Perubahan langsung berlaku, tidak ada tagihan, dan tercatat di Log.", ok: "Terapkan" }))) return;
+      const p = { ...(c.size ? (st.unlimited ? { unlimited: true } : { max_members: st.guests, max_shots: st.shots }) : {}), ...(c.ends ? { ends_at: st.ends } : {}), ...(c.keep ? { keep_days: st.keepDays } : {}) };
+      try { await rpc("set_event", { p_event: ev.event_id, p_patch: p }); } catch (e) { return toast(friendly(e)); }
+      toast("Perubahan diterapkan tanpa tagihan.");
+      close(); onPaid?.(null);
+    });
+    host.querySelector('[data-act="next"]')?.addEventListener("click", () => {
       const folds = [...host.querySelectorAll("details[open]")].map((d) => d.dataset.fold);
       stopPay = mountPayment(host, ev, { guests: st.guests, shots: st.shots, unlimited: st.unlimited, keepDays: st.keepDays, endsAt: st.ends,
         onBack: () => { fresh = true; render(); folds.forEach((f) => { const d = host.querySelector(`[data-fold="${f}"]`); if (d) d.open = true; }); },
         onPaid: (o) => { close(); onPaid?.(o); } });
       box.firstElementChild.scrollTop = 0;
-    };
+    });
   }
   render();
 }

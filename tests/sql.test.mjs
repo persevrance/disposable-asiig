@@ -857,6 +857,33 @@ ok((await db.query(`select extra_days_paid from events where id = $1`, [xd])).ro
   ok(maju.amount === 0 && maju.status === "paid", "jadwal selesai dimajukan: gratis dan langsung berlaku");
   ok(sameRateUpTo(dcfg, 20) === 24 && sameRateUpTo(dcfg, 24) === 24 && nextDiscount(dcfg, 45)[0] === 50 && !nextDiscount(dcfg, 30), "saran harga: isi roll dan diskon berikutnya");
 }
+// Acara yang diberikan superadmin tanpa bayar: upgrade hanya menagih selisih dari paketnya sekarang
+{
+  const g = (await as("admin", `select create_event('Hadiah', 12, 80, false, null, false, 60, $1, $2) id`, [iso(1), iso(60)]))[0].id;
+  await db.query(`update events set owner_id = $2 where id = $1`, [g, U.host[0]]);
+  const now = (await as("host", `select price_quote(80, 12, null, $1) q`, [g]))[0].q;
+  ok(now.amount === 0 && now.credit === quote(dcfg, 80, 12).total && now.extra_days_paid === 2, "tanpa perubahan: tagihan nol walau tidak pernah membayar");
+  await expectErr("host", `select start_order($1, null, null, null, 'qris')`, [g], "TIDAK_ADA_PERUBAHAN");
+  const st = (await as("host", `select * from my_status($1)`, [g]))[0], bad = [];
+  for (const [gs, sh, un, kd, h] of [[80, 12, false, 60, null], [120, 12, false, 60, null], [80, 24, false, 90, null], [80, 12, false, 90, null], [80, 12, false, 60, 90], [80, 12, true, 60, 40]]) {
+    const js = estimate(dcfg, { guests: gs, shots: sh, unlimited: un, keepDays: kd, ends: h && iso(h) }, st);
+    const sq = (await as("host", `select price_quote($1, $2, null, $3, $4, $5, $6) q`, [gs, sh, g, un, kd, h && iso(h)]))[0].q;
+    if (js.amount !== sq.amount) bad.push(`${gs}x${sh} ${kd} ${h}: ${js.amount} != ${sq.amount}`);
+  }
+  ok(!bad.length, `acara hadiah: estimate() = price_quote() ${bad}`);
+  const want = quote(dcfg, 120, 12).total - quote(dcfg, 80, 12).total;
+  const o = (await as("host", `select start_order($1, 120, null, null, 'qris') o`, [g]))[0].o;
+  ok(o.amount - o.pay_fee === want && want > 0, `tambah tamu: hanya selisih ${want}`);
+  await db.query(`select midtrans_notify($1, 'settlement', null, 'qris', $2)`, [o.id, o.amount]);
+  ok((await as("host", `select price_quote(120, 12, null, $1) q`, [g]))[0].q.amount === 0, "setelah lunas: tidak ada sisa tagihan");
+  // Superadmin memberi tambahan tanpa tagihan: tanggal hapus ikut mundur, tidak pernah maju
+  await as("admin", `select set_event($1, $2)`, [g, { keep_days: 90 }]);
+  const p = (await db.query(`select purge_at = ends_at + interval '90 days' ok, purge_at p from events where id = $1`, [g])).rows[0];
+  ok(p.ok, "superadmin memperpanjang masa simpan: tanggal hapus ikut mundur");
+  await as("admin", `select set_event($1, $2)`, [g, { ends_at: iso(50) }]);
+  ok(String((await db.query(`select purge_at p from events where id = $1`, [g])).rows[0].p) === String(p.p), "jadwal dimajukan superadmin: tanggal hapus tidak ikut maju");
+  await db.query(`delete from orders where event_id = $1`, [g]); await db.query(`delete from events where id = $1`, [g]);
+}
 // Draf boleh diperkecil sebelum dibayar; ukuran gratis tetap memakai jatah acara gratis
 {
   const d = (await as("host", `select create_event('Draf diubah', 36, 100) id`))[0].id;

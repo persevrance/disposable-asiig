@@ -48,7 +48,8 @@ export const infoHtml = ({ line, tip }) => `<small class="pi-line">${esc(line ||
 export function priceLines(cfg, q, { guests, shots, promo = "", fee = 0, feeName = "" }) {
   const rows = [];
   const add = (label, value, small = "", minus = false) => rows.push(`<div${minus ? ' class="minus"' : ""}><span>${esc(label)}${small ? ` <small>${esc(small)}</small>` : ""}</span><span>${minus ? "−" : ""}${typeof value === "number" ? rp(value) : esc(value)}</span></div>`);
-  if (q.unlimited) add(t("Unlimited tamu & potretan"), q.subtotal);
+  if (q.credit && !q.due) { /* upgrade tanpa mengubah tamu atau potretan */ }
+  else if (q.unlimited) add(t("Unlimited tamu & potretan"), q.subtotal);
   else {
     add(t("{a} tamu × {b} potretan", { a: guests, b: shots }), q.free ? t("Gratis") : q.subtotal, q.free ? "" : t("{rp} per tamu", { rp: rp(q.rate) }));
     if (!q.free) {
@@ -57,12 +58,12 @@ export function priceLines(cfg, q, { guests, shots, promo = "", fee = 0, feeName
       if (gap > 0) add(q.total === cfg.min ? t("Penyesuaian ke pembayaran minimum") : t("Pembulatan ke atas per Rp1.000"), gap);
     }
   }
-  if (q.credit) add(t("Sudah dibayar (sebelum promo)"), Math.min(q.credit, q.total), "", true);
+  if (q.credit && q.due) add(t("Paketmu sekarang"), Math.min(q.credit, q.total), t("tidak dibayar lagi"), true);
   if (q.extra_day_fee) add(t("Hari tambahan"), q.extra_day_fee, t("{n} hari × {rp}", { n: q.extra_days - (q.extra_days_paid || 0), rp: rp(cfg.extra_day_price) }));
   if (q.reschedule_fee) add(t("Ubah jadwal selesai"), q.reschedule_fee, q.ends_at ? t("ke {x}", { x: fmtDate(q.ends_at) }) : "");
   if (q.keep_due) {
     const days = q.keep_days - cfg.keep_free_days, daily = !q.keep_credit && q.keep_days < cfg.keep_flat_days;
-    add(t("Simpan foto {n} hari", { n: q.keep_days }), q.keep_due, daily ? t("{n} hari × {rp}", { n: days, rp: rp(cfg.keep_per_day) }) : "");
+    add(t("Simpan foto {n} hari", { n: q.keep_days }), q.keep_due, daily ? t("{n} hari × {rp}", { n: days, rp: rp(cfg.keep_per_day) }) : q.keep_credit ? t("cukup selisihnya") : "");
   } else if (!q.credit && !q.keep_credit) add(t("Simpan foto {n} hari", { n: q.keep_days }), t("Gratis"));
   if (q.promo_discount) add(t("Kode promo {x}", { x: promo.toUpperCase() }), q.promo_discount, "", true);
   if (fee) add(t("Biaya layanan pembayaran"), fee, feeName);
@@ -74,9 +75,9 @@ export function priceLines(cfg, q, { guests, shots, promo = "", fee = 0, feeName
 export function totalBar({ total, note = "", lines = "", buttons, label = t("Total") }) {
   return `<div class="tbar">
     ${total === null ? "" : `<div class="tb-lines pay-lines" id="tb-lines" hidden>${lines}</div>
-    <button type="button" class="tb-sum" data-act="lines" aria-expanded="false" aria-controls="tb-lines">
+    <button type="button" class="tb-sum" ${lines ? "" : "disabled "}data-act="lines" aria-expanded="false" aria-controls="tb-lines">
       <span><span>${esc(label)}</span><small class="tb-note">${esc(note)}</small></span>
-      <span class="tb-r"><b class="tb-num" aria-live="polite">${esc(total)}</b><small>${t("Rincian")}${ICON.chevronDown}</small></span></button>`}
+      <span class="tb-r"><b class="tb-num" aria-live="polite">${esc(total)}</b><small>${lines ? t("Rincian") + ICON.chevronDown : ""}</small></span></button>`}
     <div class="tb-btns">${buttons}</div></div>`;
 }
 export function bindTotalBar(root, state = {}) {

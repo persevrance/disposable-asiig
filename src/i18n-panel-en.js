@@ -60,7 +60,7 @@ export default {
   "Crop sampul": "Crop cover", "Area crop": "Crop area", "Gunakan": "Use this",
   // ---- pembayaran ----
   "Menghitung harga…": "Calculating the price…", "Upgrade acara": "Upgrade event", "Pembayaran": "Payment", "(tanpa diskon)": "(no discounts)", "{n} tamu × {rp}": "{n} guests × {rp}", "({n} potretan)": "({n} shots)", "Diskon jumlah tamu ({n}%)": "Guest-count discount ({n}%)", "Gratis (sampai {a} tamu × {b} potretan)": "Free (up to {a} guests × {b} shots)", "Pembayaran minimum": "Minimum payment",
-  "Sudah dibayar (sebelum promo)": "Already paid (before promo)", "Kode promo {x}": "Promo code {x}", "Kode promo": "Promo code", "Simpan foto {n} hari": "Keep photos {n} days", "(maksimal)": "(maximum)", "(paket)": "(bundle)", "({n} hari × {rp})": "({n} days × {rp})", "Masa simpan sudah dibayar": "Storage already paid", "({a} hari, acara lebih dari {b} jam)": "({a} days, event longer than {b} hours)",
+  "Kode promo {x}": "Promo code {x}", "Kode promo": "Promo code", "Simpan foto {n} hari": "Keep photos {n} days", "(maksimal)": "(maximum)", "(paket)": "(bundle)", "({n} hari × {rp})": "({n} days × {rp})", "Masa simpan sudah dibayar": "Storage already paid", "({a} hari, acara lebih dari {b} jam)": "({a} days, event longer than {b} hours)",
   "Ubah jadwal selesai": "Change the end time", "(ke {x})": "(to {x})", "Biaya layanan pembayaran": "Payment service fee", "Ganti": "Change", "Pakai": "Apply", "Belum ada metode pembayaran yang aktif. Coba lagi nanti atau hubungi kami.": "No payment methods are active. Try again later or contact us.", "Metode pembayaran": "Payment method",
   "Scan dari semua e-wallet & m-banking": "Scan with any Indonesian e-wallet or banking app", "Buka aplikasi GoPay": "Opens the GoPay app", "Buka aplikasi ShopeePay": "Opens the ShopeePay app", "Jendela Midtrans langsung membuka metode ini.": "The Midtrans window opens straight to this method.", "Biaya layanan pembayaran berbeda per metode, sesuai tarif Midtrans dan PPN.": "The service fee depends on the method, following Midtrans rates and VAT.",
   "Perubahan berlaku begitu pembayaran terkonfirmasi. Tamu yang sudah masuk tidak terganggu.": "Changes apply once the payment is confirmed. Guests who have joined aren't affected.", "Acara tersimpan sebagai draf. Begitu pembayaran terkonfirmasi, acara langsung aktif dan QR siap dibagikan.": "Your event is saved as a draft. Once the payment is confirmed it goes live and the QR is ready to share.",
@@ -216,4 +216,7 @@ export default {
   "Upgrade ke Unlimited tamu & potretan": "Upgrade to unlimited guests & shots",
   "Acara Unlimited tamu & potretan": "Event, unlimited guests & shots",
   "sekarang": "current", "{n} hari × {rp} = {rp2}": "{n} days × {rp} = {rp2}",
+  "Foto dihapus otomatis {x}. Perpanjang lewat": "Photos are deleted automatically on {x}. Extend it under", "→ Simpan foto.": "→ Keep photos.",
+  "Terapkan tanpa bayar": "Apply without payment", "Terapkan tanpa bayar?": "Apply without payment?", "Terapkan": "Apply", "Perubahan diterapkan tanpa tagihan.": "Changes applied with no charge.",
+  "Khusus superadmin. Perubahan langsung berlaku, tidak ada tagihan, dan tercatat di Log.": "Superadmin only. Changes take effect right away with no charge and are recorded in the Log.",
 };

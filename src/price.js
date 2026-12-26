@@ -76,10 +76,11 @@ export function tiers(cfg) {
 export function estimate(cfg, sel, ev = null) {
   const q = quote(cfg, sel.guests, sel.shots, sel.unlimited);
   const active = Boolean(ev && ev.pay_status !== "draft");
-  const credit = active && ev.pay_status === "paid" ? ev.price_basis || 0 : 0;
-  const keepCredit = active ? ev.keep_basis || 0 : 0;
+  // Yang sudah dimiliki acara tidak dihitung lagi, juga bila diberikan superadmin tanpa bayar
+  const credit = active ? Math.max(ev.price_basis || 0, quote(cfg, ev.max_members, ev.max_shots, ev.unlimited).total) : 0;
+  const keepCredit = active ? Math.max(ev.keep_basis || 0, keepFee(cfg, ev.keep_days)) : 0;
   const keep = keepFee(cfg, sel.keepDays);
-  const paidDays = active ? ev.extra_days_paid || 0 : 0;
+  const paidDays = active ? Math.max(ev.extra_days_paid || 0, extraDays(cfg, ev.starts_at, ev.ends_at)) : 0;
   const starts = active ? ev.starts_at : sel.starts, ends = active ? sel.ends || ev.ends_at : sel.ends;
   const extra = Math.max(paidDays, sel.extraDays ?? extraDays(cfg, starts, ends));
   const extraFee = extraDayFee(cfg, extra - paidDays);
