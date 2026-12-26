@@ -17,7 +17,7 @@ import { pingAlbum } from "./realtime.js";
 import { kickNotify } from "./push.js";
 import { FILMS } from "./film.js";
 import { ORNAMENTS } from "./collage-layouts.js";
-import { openPayment, openUpgrade, paymentsOn, cancelOpenOrders } from "./payment.js";
+import { openPayment, openUpgrade, paymentsOn, cancelOpenOrders, orderTitle } from "./payment.js";
 import { rp } from "./price.js";
 import { downloadQrCard, printQrCard } from "./qrcard.js";
 import { openCrop } from "./crop.js";
@@ -149,6 +149,7 @@ export async function renderPanel(root, status, { reload, home }) {
           : ""
       }
 
+      <div class="review-banner pay-banner pending-pay" role="status" hidden></div>
       <div class="status-card">
         <div class="status-head">
           <span class="status-live${status.is_open ? " on" : ""}">${status.is_open ? "Terbuka · berlangsung" : endedBySchedule ? "Selesai sesuai jadwal" : "Ditutup"}</span>
@@ -386,11 +387,21 @@ export async function renderPanel(root, status, { reload, home }) {
     const b = view.querySelector('[data-act="upgrade"]');
     b.hidden = false;
     b.onclick = () =>
-      openUpgrade(status, { members: membersNow, onPaid: reload });
+      openUpgrade(status, { members: membersNow, onPaid: reload, onClose: reload });
   });
+  // Pembayaran yang belum selesai (mis. dialognya ditutup): lanjutkan dengan pesanan yang sama
+  const resumePay = () => openPayment(status, { onPaid: reload, onClose: reload });
   rpc("event_orders", { p_event: status.event_id })
     .then((rows) => {
       if (!rows?.length) return;
+      const wait = rows.find((o) => o.status === "pending" && new Date(o.expires_at) - Date.now() > 30e3);
+      if (wait && status.pay_status !== "draft") {
+        const bar = view.querySelector(".pending-pay");
+        bar.innerHTML = `<div><b>Pembayaran ${rp(wait.amount)} menunggu</b><small>${esc(orderTitle(wait))} · bayar sebelum ${esc(new Date(wait.expires_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }))}</small></div>
+          <button type="button" class="btn small primary">Lanjutkan pembayaran</button>`;
+        bar.hidden = false;
+        bar.querySelector("button").onclick = resumePay;
+      }
       const card = view.querySelector(".pay-history");
       card.hidden = false;
       const LABEL = {
@@ -403,9 +414,10 @@ export async function renderPanel(root, status, { reload, home }) {
       card.querySelector(".pay-history-list").innerHTML = rows
         .map((o) => {
           const [l, tone] = LABEL[o.status] || [o.status, ""];
-          return `<div class="pay-row"><div><b>${rp(o.amount)}</b><small>${o.kind === "upgrade" ? "Tambah" : "Acara"} ${o.guests} tamu × ${o.shots} · ${esc(fmtDate(o.paid_at || o.created_at))} · <code>${esc(o.id)}</code></small></div><span class="tag ${tone}">${l}</span></div>`;
+          return `<div class="pay-row"><div><b>${rp(o.amount)}</b><small>${esc(orderTitle(o))} · ${esc(fmtDate(o.paid_at || o.created_at))} · <code>${esc(o.id)}</code></small></div>${o === wait ? `<button type="button" class="btn small" data-act="resume-pay">Lanjutkan</button>` : `<span class="tag ${tone}">${l}</span>`}</div>`;
         })
         .join("");
+      card.querySelector('[data-act="resume-pay"]')?.addEventListener("click", resumePay);
     })
     .catch(() => {});
 
