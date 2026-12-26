@@ -216,6 +216,8 @@ details.advanced > summary { font-weight: 700; color: var(--text); cursor: point
   .event .tabs a.on { background: var(--primary-soft); color: var(--primary-text); box-shadow: none; }
   .event { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   body.has-bottom-nav #toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  /* Beranda: di atas tautan Buat acara */
+  body:has(main.home) #toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
   body.has-bottom-nav .select-bar { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
 
@@ -912,6 +914,22 @@ input::-webkit-date-and-time-value { text-align: left; }
   box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* Kamera: pesan di bawah nama acara, tidak pernah menutupi tombol rana */
+body.cam-page #toast { top: calc(5rem + env(safe-area-inset-top)); bottom: auto; transform: translate(-50%, -1rem); }
+body.cam-page #toast.show { transform: translate(-50%, 0); }
+
+/* Foto yang ditolak server: bilah pemberitahuan dan daftarnya */
+.unsent-bar { position: relative; z-index: 11; display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 48px; padding: .5rem 1rem; padding-top: max(.5rem, env(safe-area-inset-top)); border: 0; background: #ffd9a8; color: #3a2408; font: inherit; font-size: .85rem; text-align: left; cursor: pointer; }
+.unsent-bar span { flex: 1; }
+.unsent-bar b { text-decoration: underline; }
+.unsent-bar svg { flex: none; }
+body:has(.unsent-bar) .event.cam-mode { min-height: calc(100dvh - 48px); }
+.unsent h3 { margin: 0 0 .35rem; }
+.unsent-list { display: grid; gap: .75rem; margin: .75rem 0; }
+.unsent-row { display: grid; grid-template-columns: 76px 1fr; gap: .75rem; align-items: start; }
+.unsent-row img { width: 76px; height: 100px; object-fit: cover; border-radius: 12px; }
+.unsent-row small { display: block; color: var(--muted); }
+.unsent-row p { margin: .25rem 0 .5rem; font-size: .85rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .lb-img.anim { transition: opacity .15s; }

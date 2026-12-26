@@ -1048,6 +1048,29 @@ ok((await db.query(`select count(*)::int n from photos`)).rows[0].n === 0, "dele
   await expectErr("c", `select * from superadmin_ids()`, [], "permission denied");
 }
 
+// Foto terlambat: dipotret sebelum acara tutup, tiba setelahnya (masa tenggang 48 jam)
+{
+  const e1 = (await as("admin", `select create_event('Terlambat', 3, 5) id`))[0].id;
+  const k1 = (await db.query(`select join_code from events where id = $1`, [e1])).rows[0].join_code;
+  await as("t1", `select join_event($1)`, [k1]);
+  const kirim = (age) => as("t1", `select * from reserve_shot($1, gen_random_uuid(), null, $2)`, [e1, age]);
+  const set = (sql) => db.query(`update events set ${sql} where id = $1`, [e1]);
+  await set("is_open = false");
+  await set("closed_at = now() - interval '1 hour'");
+  ok((await kirim(7200)).length === 1, "foto sebelum tutup diterima walau tiba setelah tutup");
+  await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null, 60)`, [e1], "ACARA_TUTUP");
+  await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null)`, [e1], "ACARA_TUTUP");
+  await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null, -5)`, [e1], "ACARA_TUTUP");
+  await set("closed_at = now() - interval '49 hours'");
+  await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null, 200000)`, [e1], "ACARA_TUTUP");
+  await set("is_open = true");
+  ok((await db.query(`select closed_at from events where id = $1`, [e1])).rows[0].closed_at === null, "dibuka lagi: closed_at dikosongkan");
+  await set("ends_at = now() - interval '10 minutes'");
+  ok((await kirim(1200)).length === 1, "tutup karena jadwal selesai: foto sebelumnya diterima");
+  ok((await kirim(1200)).length === 1, "potretan ketiga");
+  await expectErr("t1", `select * from reserve_shot($1, gen_random_uuid(), null, 1200)`, [e1], "FILM_HABIS");
+}
+
 // reset then reinstall
 await db.exec(read("reset.sql"));
 await db.exec(read("schema.sql"));

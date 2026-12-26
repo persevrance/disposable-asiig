@@ -337,6 +337,7 @@ export async function renderCamera(root, status, go) {
           <h2>${esc(title)}</h2>
           <p>${esc(text)}</p>
           ${revealLater() ? `<p class="done-reveal">${t("Album terbuka dalam")} <b></b></p>` : ""}
+          <p class="queue-note" hidden></p>
         </div>
         <div class="done-progress" hidden></div>
         <div class="done-actions">
@@ -349,6 +350,7 @@ export async function renderCamera(root, status, go) {
     const rev = view.querySelector(".done-reveal b");
     if (rev) liveCountdown(rev, status.reveal_at, (x) => (rev.textContent = x), () => (rev.closest(".done-reveal").textContent = t("Album sudah terbuka.")));
     if (party) confetti();
+    doneNote();
 
     // Progres gulungan tamu lain
     try {
@@ -384,6 +386,15 @@ export async function renderCamera(root, status, go) {
       nb.querySelector("span").textContent = t("Pasang aplikasi untuk dapat kabar album");
       nb.onclick = () => promptInstall();
     }
+  }
+
+  // Acara sudah tutup / film habis tetapi masih ada foto yang menunggu sinyal
+  async function doneNote() {
+    const n = (await queue.forEvent(status.event_id)).length;
+    const box = view.querySelector(".done .queue-note");
+    if (!box) return;
+    box.hidden = !n;
+    box.textContent = t("{n} foto belum terkirim. Buka lagi halaman ini saat ada sinyal, paling lambat 48 jam setelah acara ditutup.", { n });
   }
 
   // ---- Flash ----
@@ -585,14 +596,15 @@ export async function renderCamera(root, status, go) {
       void view.offsetWidth;
       view.querySelector(".flash").classList.add("go");
       navigator.vibrate?.(30);
-      const p = shoot(status.event_id, shot, currentFilm());
+      const p = shoot(status.event_id, shot, currentFilm(), status.name);
+      p.catch(() => {}); // ditangani di await p di bawah
       await refresh(); // penghitung turun segera (foto sudah di antrean)
       await p;
     } catch (e) {
       if (e.code === "FILE_LAMA") toast(t("Foto itu bukan potretan baru. Ambil foto langsung dengan kamera."), 5000);
       else {
         if (!errorCode(e) && navigator.onLine) report("SHOT_FAILED", e?.message || e);
-        toast(errorCode(e) ? friendly(e) : t("Foto tersimpan di HP, akan dikirim saat koneksi kembali."));
+        toast(errorCode(e) ? `${friendly(e)} ${t("Fotonya tetap tersimpan di HP.")}` : t("Foto tersimpan di HP, akan dikirim saat koneksi kembali."));
       }
     } finally {
       developing.hidden = true;
@@ -703,7 +715,7 @@ export async function renderCamera(root, status, go) {
   const onOnline = async () => {
     await flushQueue();
     await syncStatus();
-    refresh();
+    if (done) doneNote(); else refresh();
   };
   window.addEventListener("online", onOnline);
 

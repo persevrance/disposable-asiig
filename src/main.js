@@ -2,6 +2,8 @@ import "./style.css";
 import "./brand.css";
 import { supabase, configured, rpc, friendly } from "./supabase.js";
 import { flushQueue } from "./shoot.js";
+import { queue } from "./queue.js";
+import { watchUnsent, refreshUnsent } from "./unsent.js";
 import { renderCamera } from "./camera-view.js";
 import { renderAlbum } from "./album.js";
 import { renderSlideshow } from "./slideshow.js";
@@ -257,7 +259,16 @@ async function renderHome() {
     bindThemeSwitch(box);
     box.querySelector('a[href="#/admin"]')?.addEventListener("click", close);
     box.querySelector('[data-act="privacy"]').onclick = () => { close(); openPrivacy(); };
-    box.querySelector('[data-act="logout"]').onclick = () => { close(); logout(); };
+    box.querySelector('[data-act="logout"]').onclick = async () => {
+      close();
+      await flushQueue().catch(() => {});
+      const left = (await queue.mine().catch(() => [])).length;
+      if (left && !(await confirmDialog({
+        title: t("Masih ada foto yang belum terkirim"),
+        text: t("{n} foto masih tersimpan di HP ini dan baru terkirim setelah Anda login lagi dengan akun yang sama.", { n: left }),
+        ok: t("Tetap keluar"), danger: true }))) return;
+      logout();
+    };
   };
   view.querySelector("form.home-join").onsubmit = (e) => {
     e.preventDefault();
@@ -526,7 +537,7 @@ async function boot() {
   supabase.auth.onAuthStateChange((event, s) => {
     const changed = Boolean(s) !== Boolean(session) || s?.user?.id !== session?.user?.id;
     session = s;
-    if (changed) { checkSessionAge(); route(); }
+    if (changed) { checkSessionAge(); route(); refreshUnsent(); }
   });
   window.addEventListener("hashchange", route);
   window.addEventListener("online", () => session && flushQueue());
@@ -534,6 +545,7 @@ async function boot() {
     if (document.visibilityState === "visible" && session) checkSessionAge().then((out) => out || flushQueue());
   });
   await route();
+  watchUnsent();
   if (session) { await loadSettings(); flushQueue(); }
 }
 

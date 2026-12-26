@@ -350,6 +350,35 @@ language sql stable as $$
   select e.is_open and (e.ends_at is null or now() < e.ends_at);
 $$;
 
+-- Foto yang dipotret selagi acara terbuka tetapi baru tiba setelah tutup (sinyal hilang) tetap
+-- diterima selama masa tenggang. closed_at = saat sakelar acara dimatikan.
+alter table events add column if not exists closed_at timestamptz;
+create or replace function stamp_event_closed() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.is_open then new.closed_at := null;
+  elsif old.is_open then new.closed_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists stamp_event_closed on events;
+create trigger stamp_event_closed before update of is_open on events
+  for each row execute function stamp_event_closed();
+
+create or replace function late_grace() returns interval
+language sql immutable as $$ select interval '48 hours' $$;
+
+-- p_age: umur foto dalam detik menurut jam HP sendiri (jam HP yang salah tidak berpengaruh).
+-- Jatah potretan tetap berlaku, jadi masa tenggang tidak menambah foto.
+create or replace function late_shot_ok(e events, p_age int) returns boolean
+language sql stable set search_path = public as $$
+  select p_age is not null and p_age >= 0
+     and c.at is not null and now() < c.at + late_grace()
+     and now() - make_interval(secs => p_age) <= c.at
+    from (select case when e.is_open then e.ends_at
+                      else least(coalesce(e.closed_at, e.ends_at), e.ends_at) end as at) c;
+$$;
+
 -- ---------- Penyimpanan ---------------------------------------------
 
 -- Foto ukuran penuh bisa beberapa MB
@@ -492,7 +521,8 @@ $$;
 -- p_film: efek film yang dipakai HP (dicatat untuk penampil foto)
 drop function if exists reserve_shot(uuid, uuid);
 drop function if exists reserve_shot(uuid, uuid, text);
-create function reserve_shot(p_event uuid, p_client_shot uuid, p_film text default null)
+drop function if exists reserve_shot(uuid, uuid, text, int);
+create function reserve_shot(p_event uuid, p_client_shot uuid, p_film text default null, p_age int default null)
 returns table (o_photo_id uuid, o_seq int, o_file_path text, o_medium_path text, o_thumb_path text)
 language plpgsql security definer set search_path = public as $$
 declare
@@ -516,7 +546,7 @@ begin
   if v_blocked then raise exception 'BUKAN_PESERTA'; end if;
   perform assert_not_banned();
 
-  select e.max_shots, open_now(e) into v_max, v_open from events e where e.id = p_event;
+  select e.max_shots, open_now(e) or late_shot_ok(e, p_age) into v_max, v_open from events e where e.id = p_event;
   if not v_open then raise exception 'ACARA_TUTUP'; end if;
   if exists (select 1 from events where id = p_event and pay_status = 'draft') then
     raise exception 'ACARA_BELUM_DIBAYAR';
@@ -3362,7 +3392,7 @@ revoke execute on function
   log_audit(text, text, jsonb), assert_owner(uuid), assert_superadmin(), assert_not_banned(),
   gen_code(), handle_new_user(), visible_photos(uuid), my_verified_email(),
   superadmin_ids(), assign_event_creator(uuid, text), claim_assigned_events(),
-  open_now(events), owner_bytes(uuid), normalize_wa(text),
+  open_now(events), late_shot_ok(events, int), stamp_event_closed(), owner_bytes(uuid), normalize_wa(text),
   due_album_notifications(), mark_album_notified(uuid[]), drop_push(text[]), r2_migration_batch(int),
   capacity_meters(), due_waitlist_notifications(), mark_waitlist_notified(uuid[]),
   apply_order_paid(text, text), set_order_snap(text, text, text),
@@ -3372,7 +3402,7 @@ from authenticated;
 grant execute on function
   valid_film(text), is_superadmin(), my_role(), can_create_event(), can_manage(uuid),
   get_settings(), join_event(text), event_preview(text),
-  reserve_shot(uuid, uuid, text), confirm_shot(uuid),
+  reserve_shot(uuid, uuid, text, int), confirm_shot(uuid),
   get_album(uuid, timestamptz, int, text, uuid), my_status(uuid), my_events(),
   album_owners(uuid), toggle_favorite(uuid), duplicate_event(uuid),
   report_photo(uuid, text, text), list_reports(uuid), resolve_reports(uuid, text),
